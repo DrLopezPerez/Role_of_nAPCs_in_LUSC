@@ -1,0 +1,519 @@
+---
+title: "RNAseq analysis of Wip1KO in mice neutrophils in LLC1 tumors"
+output: html_notebook
+---
+
+## Data import
+
+```{r}
+library(edgeR)
+library(limma)
+library(Glimma)
+library(gplots)
+library(org.Mm.eg.db)
+library(RColorBrewer)
+library(statmod)
+```
+
+
+```{r}
+# Metadata
+sampleinfo <- Sampleinfo <- read.delim("~/Library/CloudStorage/OneDrive-NationalInstitutesofHealth/Neutrophil RNAseq/Sampleinfo.txt", header=FALSE, row.names=1)
+sampleinfo <- as.data.frame(t(sampleinfo))
+
+# Raw counts
+countdata <- read.delim("~/Library/CloudStorage/OneDrive-NationalInstitutesofHealth/Neutrophil RNAseq/RawCountFile.txt", row.names=1)
+countdata
+```
+
+## Check that we are using the same names in both objects
+
+```{r}
+colnames(countdata)==sampleinfo$SampleName
+all(colnames(countdata)==sampleinfo$SampleName)
+```
+
+## Filtering to remove lowly expressed genes
+
+```{r}
+# Obtain CPMs
+myCPM <- cpm(countdata)
+
+col1sum <- sum(countdata[,1])/1000000
+countdata[1,1]/col1sum
+
+# Keep the genes wit at least 1 CPM in 2 samples
+thresh <- myCPM > 1
+keep <- rowSums(thresh) >= 2
+summary(keep)
+counts.keep <- countdata[keep,]
+dim(countdata)
+dim(counts.keep)
+```
+
+## Convert counts to DGEList object
+```{r}
+dgeObj <- DGEList(counts.keep)
+```
+
+## Quality control
+
+```{r}
+# Lets have a quick look to the library size
+barplot(dgeObj$samples$lib.size, names=colnames(dgeObj), las=2, main="Barplot of library sizes")
+abline(h=20e6, lty=2)
+
+```
+
+### Multidimensional scaling plots
+
+Now we will run an MDSplots. An MDSplot is a visualisation of a principle components analysis, which determines the greatest sources of variation in the data.
+
+```{r}
+plotMDS(dgeObj)
+```
+
+```{r}
+group <- factor(paste(sampleinfo$Tissue,sampleinfo$Background,sep="."))
+```
+
+```{r}
+sampleinfo$group <- group
+ # Check if the group assignments match the sample names in countdata
+ sample_check <- data.frame(
+     SampleName = colnames(dgeObj$counts),
+     AssignedGroup = sampleinfo$group
+ )
+ 
+ # Look for any mismatches
+ sample_check[sample_check$SampleName != sample_check$AssignedGroup,]
+```
+
+## Heatmaps
+
+```{r}
+var_genes <- apply(counts.keep, 1, var)
+select_var <- names(sort(var_genes, decreasing=TRUE))[1:500] 
+highly_variable_lcpm <- counts.keep[select_var,]
+highly_variable_lcpm <- data.matrix(highly_variable_lcpm)
+head(highly_variable_lcpm)
+```
+
+
+
+```{r}
+
+# Rename the columns of the matrix with the updated names
+new_colnames <- c(
+  "mrp8_104_B", "mrp8_104_T", "mrp8_133_BM", "mrp8_133_B", "mrp8_133_T",
+  "mrp8_135_BM", "mrp8_135_B", "mrp8_135_T", "tm1c_146_BM", "tm1c_146_B",
+  "tm1c_146_T", "tm1c_147_BM", "tm1c_147_B", "tm1c_147_T", "tm1c_148_B",
+  "tm1c_148_T"
+)
+colnames(highly_variable_lcpm) <- new_colnames
+
+# Create a mapping between the old and new sample names (updated for the new convention)
+name_mapping <- data.frame(
+  original_sample_id = c(
+    "X1_mrp8_104B", "X2_mrp8_104T", "X3_mrp8_133BM", "X4_mrp8_133B", "X5_mrp8_133T",
+    "X6_mrp8_135BM", "X7_mrp8_135B", "X8_mrp8_135T", "X9_tm1c_146BM", "X10_tm1c_146B",
+    "X11_tm1c_146T", "X12_tm1c_147BM", "X13_tm1c_147B", "X14_tm1c_147T", "X15_tm1c_148B",
+    "X16_tm1c_148T"
+  ),
+  new_sample_id = new_colnames
+)
+
+# Merge the new sample IDs into your sample information
+sampleinfo <- merge(sampleinfo, name_mapping, by.x = "Name", by.y = "original_sample_id")
+
+# Now, update the column used for coloring with the new sample IDs
+# We'll re-create 'col.cell' based on the new sample order.
+
+# Define the desired order of the columns (adjusting based on the new names)
+desired_order <- c(
+  "tm1c_146_BM", "tm1c_147_BM", "mrp8_133_BM", "mrp8_135_BM",
+  "tm1c_146_B", "tm1c_147_B", "tm1c_148_B", "mrp8_104_B", "mrp8_133_B", "mrp8_135_B",
+  "tm1c_146_T", "tm1c_147_T", "tm1c_148_T", "mrp8_104_T", "mrp8_133_T", "mrp8_135_T"
+)
+
+# Reorder the columns of your matrix
+highly_variable_lcpm <- highly_variable_lcpm[, desired_order]
+
+# Reorder the sample information to match the new column order
+sampleinfo <- sampleinfo[match(colnames(highly_variable_lcpm), sampleinfo$new_sample_id), ]
+
+```
+
+```{r}
+library(gplots)
+library(RColorBrewer)
+
+## Get some nicer colours
+mypalette <- brewer.pal(11,"RdYlBu")
+morecols <- colorRampPalette(mypalette)
+
+# Plot the heatmap with adjustments for label visibility, density plots, and gene clustering
+heatmap.2(highly_variable_lcpm,
+          col = rev(morecols(50)),
+          trace = "none",
+          main = "Top 500 most variable genes in all samples",
+          scale = "row",
+          Colv = FALSE, # Prevent reordering of columns
+          labCol = colnames(highly_variable_lcpm), # Ensure correct labels
+          srtCol = 45, # Angle the column labels by 45 degrees
+          adjCol = c(1, 1), # Adjust label position for better readability
+          key = TRUE,       # Keep the color key
+          density.info = "density", # Show density plots for rows and columns
+          Rowv = TRUE,       # **Enable row (gene) clustering**
+          dendrogram = "both", # Show both row and column dendrograms
+          margins = c(10, 5)  # Increase bottom and left margins (adjust as needed)
+)
+```
+
+
+
+## Normalisation for composition bias
+
+```{r}
+dgeObj <- calcNormFactors(dgeObj)
+```
+
+# Differential expression with edgeR
+
+```{r}
+# Create the design matrix
+design <- model.matrix(~ 0 + group)
+colnames(design) <- levels(group)
+design
+```
+
+
+```{r}
+# Estimating the dispersion
+dgeObj <- estimateCommonDisp(dgeObj)
+dgeObj <- estimateGLMTrendedDisp(dgeObj)
+dgeObj <- estimateTagwiseDisp(dgeObj)
+
+plotBCV(dgeObj)
+```
+
+```{r}
+#Fit the linear model
+fit <- glmQLFit(dgeObj, design, robust = TRUE)
+head(fit$coefficients)
+plotQLDisp(fit)
+```
+
+ 
+***Analysis of the neutrophils in the tumor***
+
+### Contrasts
+
+```{r}
+#Effect of Wip1 KO in tumors 
+contrast2do <-makeContrasts(contrast2do = (T.mrp8 - T.tm1c),
+                         levels = design)
+
+#Look at genes expressed across groups
+test.anov.one <- glmQLFTest(fit, contrast=contrast2do)
+summary(decideTests(test.anov.one))
+plotMD(test.anov.one)
+abline(h=c(-1, 1), col="blue")
+dev.off()
+#Write top tags table of DE genes
+tagsTblANOVA.one <- topTags(test.anov.one, n=nrow(test.anov.one$table))$table
+tagsTblANOVA.one
+
+```
+
+
+```{r}
+# Calculate the FDR
+library(fdrtool)
+pvalues <- tagsTblANOVA.one$PValue
+fdr <- fdrtool(pvalues, statistic=c("normal", "correlation", "pvalue"),
+        plot=TRUE, color.figure=TRUE, verbose=TRUE,
+        cutoff.method=c("fndr", "pct0", "locfdr"),
+        pct0=0.75)
+fdr.param <- data.frame(fdr$param)
+fdr.cutoff <- fdr.param$cutoff
+```
+
+
+```{r}
+# Select the genes that pass the cutoff
+tagsTblANOVA.one.keep <- tagsTblANOVA.one$FDR <= fdr.cutoff
+DE.genes <- tagsTblANOVA.one[tagsTblANOVA.one.keep,]
+DE.genes
+```
+
+
+```{r}
+# Export the DE genes
+library(tibble)
+DE.genes.results <- as.data.frame(DE.genes)
+DE.genes.results <- tibble::rownames_to_column(DE.genes.results, "Genes")
+
+library("writexl")
+write_xlsx(DE.genes.results,"DE genes in Wip1 KO neutrophils.xlsx")
+```
+
+
+## Volcano plot
+```{r}
+# Let's shorten the name of the genes before generating the volcano plot
+DE.genesV <- DE.genes
+DE.genesV <- tibble::rownames_to_column(DE.genesV, "Genes")
+DE.genesV$Genes <- sub(".*_", "", DE.genesV$Genes)
+rownames(DE.genesV) <- DE.genesV$Genes
+DE.genesV$Genes <- NULL
+head(DE.genesV)
+```
+
+
+```{r}
+library(EnhancedVolcano)
+EnhancedVolcano(DE.genesV,
+    lab = rownames(DE.genesV),
+    x = 'logFC',
+    y = 'PValue',
+    pCutoff = 10e-3,
+    FCcutoff = 1,
+    legendLabels=c('Not relevant','High DE','p-value < 0.001',
+      'p-value < 0.001 & High DE'))
+```
+
+
+
+
+```{r}
+# Volcano plot highlighting genes of interest
+
+# Create a vector of the gene names you want to highlight
+genes_of_interest <- c('Cd48', 'H2-DMa', 'H2-DMb1', 'H2-M3')
+
+# Create the volcano plot with custom colors
+volcano_plot <- ggplot(DE.genesV, aes(x = logFC, y = -log10(PValue))) +
+  geom_point(aes(color = ifelse(PValue < 0.03 & (logFC > 1 | logFC < -1), "Significant DE", "Not-Significant DE")),
+             alpha = 0.6) +
+  
+  # Highlight the genes of interest with arrows
+  geom_label_repel(data = DE.genesV[genes_of_interest, ],
+                   aes(label = rownames(DE.genesV[genes_of_interest, ])), 
+                   color = "black",
+                   arrow = arrow(length = unit(0.1, "inches")),
+                   box.padding = unit(1.5, "lines"),
+                   point.padding = unit(1.5, "lines"),
+                   segment.color = "black",
+                   size = 4) +
+  
+  # Customize the plot
+  xlab("Log2 Fold Change") +
+  ylab("-log10(p-value)") +
+  ggtitle("Volcano Plot with Custom Colors") +
+  theme_classic()
+
+print(volcano_plot)
+
+```
+
+
+# Pathway analysis using Gene Ontology
+
+```{r}
+library(tibble)
+DE.genes2 <- as.data.frame(DE.genes)
+DE.genes2 <- tibble::rownames_to_column(DE.genes2, "Genes")
+DE.genes2$Genes <- sub("[.].*", "", DE.genes2$Genes)
+
+rownames(DE.genes2) <- DE.genes2[,1]
+DE.genes2[,1] <- NULL
+head(DE.genes2)
+```
+
+```{r}
+# Retrieve list of all genes tested:
+results <- as.data.frame(DE.genes2)
+print(head(results))
+
+# Derive list of DEGs by filtering on FDR:
+genes2 <- results$FDR < 0.5
+
+# Add gene names to that list:
+names(genes2) <- rownames(results)
+
+print(head(genes2))
+```
+
+```{r}
+DE.genes3 <- as.integer(p.adjust(DE.genes2$PValue[DE.genes2$logFC!=0],
+                          method="BH")<.05)
+names(DE.genes3) <- row.names(DE.genes2[DE.genes2$logFC!=0,])
+table(DE.genes3)
+```
+
+
+
+```{r}
+# Fit the Probability Weighting Function (PWF)
+library(goseq)
+library(Mus.musculus)
+
+pwf <- nullp(DE.genes3, "mm10","ensGene")
+```
+
+
+```{r}
+# Gene set enrichment
+go.results <- goseq(pwf, "mm10","ensGene")
+go.results
+```
+
+
+```{r}
+# Select the statistically significant
+go.results.significant <- go.results[ which(go.results$over_represented_pvalue < 0.05), ]
+go.results.significant
+```
+
+
+```{r}
+# Export the results
+library("writexl")
+write_xlsx(go.results.significant,"Neutrophil Wip1 KO Pathways analysis.xlsx")
+```
+
+
+```{r}
+# Create a rich factor (genes Up/Total genes in a pathway)
+rf <- go.results.significant$numDEInCat/go.results.significant$numInCat
+head(rf)
+go.results.significant <- cbind(go.results.significant, rf)
+go.results.significant
+```
+
+## Plot the significant GO terms
+
+```{r}
+# All significant GO terms
+ggplot(go.results.significant, aes(x=rf,y=term)) +
+  geom_point(aes(color=over_represented_pvalue,size=numDEInCat)) +
+  scale_color_gradientn(colours = rainbow(5)) +
+  labs(
+    x='Rich Factor', y=NULL,
+    color='P-value',size='Gene\nnumber'
+  ) +
+  theme(
+    axis.title = element_text(face='bold'),
+    axis.text = element_text(face='bold')
+  )
+```
+
+
+```{r}
+# Only the GO terms related to immune response
+go.terms2plot <- subset(go.results.significant, category %in% c("GO:0099503", "GO:0120034", "GO:0031349", "GO:0030864", "GO:0035458", "GO:0051702", "GO:0002218"))
+
+ggplot(go.terms2plot, aes(x=rf,y=term)) +
+  geom_point(aes(color=over_represented_pvalue,size=numDEInCat)) +
+  scale_color_gradientn(colours = rainbow(5)) +
+  labs(
+    x='Rich Factor', y=NULL,
+    color='P-value',size='Gene\nnumber'
+  ) +
+  theme(
+    axis.title = element_text(face='bold'),
+    axis.text = element_text(face='bold')
+  )
+```
+
+
+
+
+
+
+***Analysis of the neutrophils in the blood***
+
+### Contrasts
+
+```{r}
+#Effect of Wip1 KO in Blood 
+contrast2do <-makeContrasts(contrast2do = (B.mrp8 - B.tm1c),
+                         levels = design)
+
+#Look at genes expressed across groups
+test.anov.one <- glmQLFTest(fit, contrast=contrast2do)
+summary(decideTests(test.anov.one))
+plotMD(test.anov.one)
+abline(h=c(-1, 1), col="blue")
+dev.off()
+#Write top tags table of DE genes
+tagsTblANOVA.one <- topTags(test.anov.one, n=nrow(test.anov.one$table))$table
+tagsTblANOVA.one
+
+```
+
+```{r}
+library(fdrtool)
+pvalues <- tagsTblANOVA.one$PValue
+fdr <- fdrtool(pvalues, statistic=c("normal", "correlation", "pvalue"),
+        plot=TRUE, color.figure=TRUE, verbose=TRUE,
+        cutoff.method=c("fndr", "pct0", "locfdr"),
+        pct0=0.75)
+fdr.param <- data.frame(fdr$param)
+fdr.cutoff <- fdr.param$cutoff
+```
+
+Let's select the genes that pass the cutoff
+
+```{r}
+tagsTblANOVA.one.keep <- tagsTblANOVA.one$FDR <= fdr.cutoff
+DE.genes <- tagsTblANOVA.one[tagsTblANOVA.one.keep,]
+DE.genes
+```
+
+
+***Analysis of the neutrophils in the bone marrow***
+
+### Contrasts
+
+```{r}
+#Effect of Wip1 KO in Bone Marrow 
+contrast2do <-makeContrasts(contrast2do = (BM.mrp8 - BM.tm1c),
+                         levels = design)
+
+#Look at genes expressed across groups
+test.anov.one <- glmQLFTest(fit, contrast=contrast2do)
+summary(decideTests(test.anov.one))
+plotMD(test.anov.one)
+abline(h=c(-1, 1), col="blue")
+dev.off()
+#Write top tags table of DE genes
+tagsTblANOVA.one <- topTags(test.anov.one, n=nrow(test.anov.one$table))$table
+tagsTblANOVA.one
+
+```
+
+```{r}
+library(fdrtool)
+pvalues <- tagsTblANOVA.one$PValue
+fdr <- fdrtool(pvalues, statistic=c("normal", "correlation", "pvalue"),
+        plot=TRUE, color.figure=TRUE, verbose=TRUE,
+        cutoff.method=c("fndr", "pct0", "locfdr"),
+        pct0=0.75)
+fdr.param <- data.frame(fdr$param)
+fdr.cutoff <- fdr.param$cutoff
+```
+
+Let's select the genes that pass the cutoff
+
+```{r}
+tagsTblANOVA.one.keep <- tagsTblANOVA.one$FDR <= fdr.cutoff
+DE.genes <- tagsTblANOVA.one[tagsTblANOVA.one.keep,]
+DE.genes
+```
+
+
+
+
+

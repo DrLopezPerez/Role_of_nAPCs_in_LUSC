@@ -1,0 +1,40 @@
+---
+title: "Analysis of p53-binding motifs in the promoter of CD48"
+output: html_notebook
+---
+
+***Analysis of p53-binding motifs in the promoter of CD48***
+
+```{r}
+ library(TxDb.Hsapiens.UCSC.hg19.knownGene)
+  library(BSgenome.Hsapiens.UCSC.hg19)
+ 
+  CD48 <- "962"  # entrez geneID 
+  
+  transcriptCoordsByGene.GRangesList <-
+     transcriptsBy (TxDb.Hsapiens.UCSC.hg19.knownGene, by = "gene") [CD48]
+    # a GrangesList of length one, describing three transcripts
+
+  promoter.seqs <- getPromoterSeq (transcriptCoordsByGene.GRangesList,
+                                   Hsapiens, upstream=10000, downstream=10000)
+
+promoter.seqs <- as.list(promoter.seqs)
+promoter.seqs <- data.frame(promoter.seqs)
+promoter.seqs <- promoter.seqs[1,]
+```
+
+```{r}
+library("p53retriever")
+hits<-p53track(promoter.seqs,seqname="CD48")
+p53plot(hits,0,20000)
+```
+
+
+
+
+
+
+
+
+
+
