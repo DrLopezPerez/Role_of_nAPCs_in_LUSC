@@ -1,0 +1,171 @@
+---
+title: "Mice scRNA-seq from LLC1 tumors"
+output: html_notebook
+---
+
+```{r}
+library(Seurat)
+library(dplyr)
+library(Matrix)
+library(ggplot2)
+library(ggpattern)
+library(ggpubr)
+library(patchwork)
+library(tidyverse)
+library(metap)
+library(SeuratWrappers)
+```
+
+
+```{r}
+# Data loading
+scRNA_data_RAW <- read_csv("GSE169688_LLC1.1.5Days.ExpressionMatrix.csv")
+gene_names <-  scRNA_data_RAW$...1
+
+scRNA_data_RAW1 <- read_csv("GSE169688_LLC1.6Days.ExpressionMatrix.csv")
+gene_names1 <-  scRNA_data_RAW1$...1
+```
+
+
+```{r}
+gene_names <- as.data.frame(gene_names)
+scRNA_data_RAW$...1 <- NULL
+rownames(scRNA_data_RAW) <- gene_names$gene_names
+
+gene_names1 <- as.data.frame(gene_names1)
+scRNA_data_RAW1$...1 <- NULL
+rownames(scRNA_data_RAW1) <- gene_names1$gene_names1
+```
+
+
+```{r}
+# Data processing
+scRNA_data <- CreateSeuratObject(counts = scRNA_data_RAW, project = "1.5Days", min.cells = 3, min.features = 200)
+scRNA_data[["percent.mt"]] <- PercentageFeatureSet(scRNA_data, pattern = "^mt")
+scRNA_data[["sample.type"]] <- rownames(scRNA_data@meta.data) # This is to create a column in the metadata for the sample type
+scRNA_data@meta.data$sample.type <- sub(".*?_", "", scRNA_data@meta.data$sample.type) # Remove everything before the first underscore
+scRNA_data <- subset(scRNA_data, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 15)
+scRNA_data <- NormalizeData(scRNA_data, normalization.method = "LogNormalize", scale.factor = 10000)
+scRNA_data <- FindVariableFeatures(scRNA_data, selection.method = "vst", nfeatures = 2000)
+
+scRNA_data1 <- CreateSeuratObject(counts = scRNA_data_RAW1, project = "6Days", min.cells = 3, min.features = 200)
+scRNA_data1[["percent.mt"]] <- PercentageFeatureSet(scRNA_data1, pattern = "^mt")
+scRNA_data1[["sample.type"]] <- rownames(scRNA_data1@meta.data) # This is to create a column in the metadata for the sample type
+scRNA_data1@meta.data$sample.type <- sub(".*?_", "", scRNA_data1@meta.data$sample.type) # Remove everything before the first underscore
+scRNA_data1 <- subset(scRNA_data1, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 15)
+scRNA_data1 <- NormalizeData(scRNA_data1, normalization.method = "LogNormalize", scale.factor = 10000)
+scRNA_data1 <- FindVariableFeatures(scRNA_data1, selection.method = "vst", nfeatures = 2000)
+
+
+data.list <- c(scRNA_data, scRNA_data1)
+features1 <- SelectIntegrationFeatures(object.list = data.list)
+data.list <- lapply(X = data.list, FUN = function(x) {
+    x <- ScaleData(x, features = features1, verbose = FALSE)
+    x <- RunPCA(x, features = features1, verbose = FALSE)
+})
+```
+
+
+```{r}
+# Create an integrated data assay with all the samples
+cell.anchors <- FindIntegrationAnchors(object.list = data.list, anchor.features = features1, reduction = "rpca")
+data.combined <- IntegrateData(anchorset = cell.anchors) 
+DefaultAssay(data.combined) <- "integrated" # With this command we especify that we want to use the 'integrated' data assay 
+```
+
+
+
+```{r}
+# PCA of the integrated data
+data.combined <- ScaleData(data.combined, verbose = FALSE)
+data.combined <- RunPCA(data.combined, npcs = 50, verbose = FALSE)
+DimPlot(data.combined, reduction = "pca")
+```
+
+
+```{r}
+# Clustering
+data.combined <- FindNeighbors(data.combined, reduction = "pca", dims = 1:50)
+data.combined <- FindClusters(data.combined, resolution = 0.7)
+data.combined <- RunUMAP(data.combined, reduction = "pca", dims = 1:50)
+DimPlot(data.combined, reduction = "umap", label = TRUE)
+```
+
+
+```{r}
+# Save the Seurat object
+saveRDS(object = data.combined, file = "/Users/lopezperezd2/Library/CloudStorage/OneDrive-NationalInstitutesofHealth/Neutrophil RNAseq/Deconvolution Neu LLC1/data_combined.rds")
+```
+
+
+## Annotate the different cell types
+```{r}
+# Dendritic cells
+
+DefaultAssay(data.combined) <- "RNA"
+markers.to.plot <- c("Xcr1", "Itgae", "Btla", "Itgax", "H2-Aa", "H2-Eb1", "Ccr7", "Il12b", "Ccl22", "Siglech", "Ccr9", "Cd300c")
+DotPlot(data.combined, features = markers.to.plot) + RotatedAxis()
+# cDC1: "Xcr1", "Itgae", "Btla"
+# cDC2: "Itgax" and MHC class II molecules
+# mregDCs: "Ccr7", "Il12b", "Ccl22"
+# pDCs: "Siglech", "Ccr9", "Cd300c"
+```
+
+
+```{r}
+# Lymphocytes
+
+DefaultAssay(data.combined) <- "RNA"
+markers.to.plot <- c("Nkg7", "Gzma", "Gzmb", "Cd3d", "Il2rb", "Cd4", "Cd8a", "Ighd", "Cd79b")
+DotPlot(data.combined, features = markers.to.plot) + RotatedAxis()
+# NK: ""Nkg7", "Gzma", "Gzmb""
+# T cells: "Cd3d", "Il2rb", "Cd4", "Cd8a"
+# B cells: "Ighd", "Cd79b"
+
+```
+
+
+```{r}
+# Neutrophils
+
+DefaultAssay(data.combined) <- "RNA"
+markers.to.plot <- c("Csf3r", "Cxcr2", "Cd74", "Cd48")
+DotPlot(data.combined, features = markers.to.plot) + RotatedAxis()
+# nAPCs: Cd48, "Cd74"
+
+```
+
+```{r}
+data.combined <- RenameIdents(data.combined, `0` = "0", `1` = "1", `2` = "2",
+    `3` = "3", `4` = "4", `5` = "5", `6` = "TANs", `7` = "7", `8` = "8", `9` = "9",
+    `10` = "10", `11` = "11", `12` = "mregDCs", `13` = "nAPCs", `14` = "14", `15` = "15", `16` = "cDC1", `17` = "NK lymphocytes", `18` = "18", `19` = "pDCs", `20` = "20", `21` = "21", `22` = "22", `23` = "B cells")
+DimPlot(data.combined, label = TRUE, label.size = 2)
+```
+
+```{r}
+# Subset the neutrophils
+Neutrophils <- subset(data.combined, idents = c("nAPCs", "TANs")) 
+DimPlot(Neutrophils, reduction = "umap")
+Neutrophils <- JoinLayers(Neutrophils) # join the layers
+table(Neutrophils@active.ident, Neutrophils@meta.data$orig.ident) # Check how many cells do we have in each cluster
+```
+
+
+## Find DE markers between neutrophil subpopulations
+```{r}
+Neu.de.markers <- FindMarkers(Neutrophils, ident.1 = "nAPCs", ident.2 = "TANs")
+head(Neu.de.markers, n = 10)
+```
+
+## Plot nAPC and TAN markers
+```{r}
+DefaultAssay(Neutrophils) <- "RNA"
+markers.to.plot <- c("H2-Aa", "H2-Ab1", "H2-Eb1", "H2-M3", "H2-DMb1", "H2-DMa", "Cd86", "Cd48", "Cd74", "Cd274")
+DotPlot(Neutrophils, features = markers.to.plot) + RotatedAxis()
+
+markers.to.plot <- c("Ccl3", "Il1b", "Mmp9", "Adam8")
+DotPlot(Neutrophils, features = markers.to.plot) + RotatedAxis()
+
+```
+
+
