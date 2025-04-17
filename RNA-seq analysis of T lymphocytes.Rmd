@@ -1,0 +1,676 @@
+---
+title: "RNA-seq analysis of T lymphocytes"
+output: html_notebook
+---
+
+
+## Data import
+
+```{r}
+library(edgeR)
+library(limma)
+library(Glimma)
+library(gplots)
+library(org.Mm.eg.db)
+library(RColorBrewer)
+library(statmod)
+```
+
+
+```{r}
+# Metadata
+sampleinfo <- read.csv("~/Library/CloudStorage/OneDrive-NationalInstitutesofHealth/Projects/Collaborations/Pierre/RNAseq tumor lymphocytes nAPC project/Sample_Info.csv")
+sampleinfo
+
+# Raw Counts
+countdata <- read.delim("~/Library/CloudStorage/OneDrive-NationalInstitutesofHealth/Projects/Collaborations/Pierre/RNAseq tumor lymphocytes nAPC project/RawCountFile_rsemgenes.txt", row.names=1)
+countdata
+```
+
+
+```{r}
+# Check that we are using the same names in both objects
+colnames(countdata)==sampleinfo$SampleName
+all(colnames(countdata)==sampleinfo$SampleName)
+```
+
+## Filtering to remove lowly expressed genes
+
+No we only keep the genes with more than 0.5 counts per million (CPM) in at least 2 samples
+
+```{r}
+# Obtain CPMs
+myCPM <- cpm(countdata)
+col1sum <- sum(countdata[,1])/1000000
+countdata[1,1]/col1sum
+
+# Keep the genes wit at least 1 CPM in 2 samples
+thresh <- myCPM > 1
+keep <- rowSums(thresh) >= 2
+summary(keep)
+counts.keep <- countdata[keep,]
+dim(countdata)
+dim(counts.keep)
+```
+
+## Convert counts to DGEList object
+```{r}
+dgeObj <- DGEList(counts.keep)
+```
+
+## Quality control
+
+```{r}
+# Check the library size
+barplot(dgeObj$samples$lib.size, names=colnames(dgeObj), las=2, main="Barplot of library sizes")
+abline(h=20e6, lty=2)
+
+```
+
+
+```{r}
+group <- factor(paste(sampleinfo$Sample.Type,sampleinfo$Cell.type,sep="."))
+group
+```
+
+```{r}
+sampleinfo$group <- group
+ # Check if the group assignments match the sample names in countdata
+ sample_check <- data.frame(
+     SampleName = colnames(dgeObj$counts),
+     AssignedGroup = sampleinfo$group
+ )
+ 
+ # Look for any mismatches
+ sample_check[sample_check$SampleName != sample_check$AssignedGroup,]
+```
+
+
+
+## Normalisation for composition bias
+
+```{r}
+dgeObj <- calcNormFactors(dgeObj)
+```
+
+
+```{r}
+# Extract the counts for Cd8a and Cd4
+cd8a_counts <- dgeObj$counts["ENSMUSG00000053977.13_Cd8a", ]
+cd4_counts <- dgeObj$counts["ENSMUSG00000023274.14_Cd4", ]
+
+
+# Define the desired sample order
+desired_order <- c(
+  "X1_WT1_CD4", "X11_KO2_CD4", "X15_KO5_CD4", "X17_KO6_CD4",
+  "X19_KO7_CD4", "X5_WT4_CD4", "X3_WT2_CD4", "X7_WT5_CD4",
+  "X18_KO6_CD8", "X12_KO2_CD8", "X16_KO5_CD8", "X2_WT1_CD8",
+  "X4_WT2_CD8", "X6_WT4_CD8", "X8_WT5_CD8"
+)
+
+# Reorder the counts according to the desired order
+cd8a_counts <- cd8a_counts[desired_order]
+cd4_counts <- cd4_counts[desired_order]
+
+# Check if both genes exist and if reordering worked
+if (!is.null(cd8a_counts) && !is.null(cd4_counts)) {
+  # Set up plotting area for two histograms side-by-side
+  par(mfrow = c(1, 2)) # 1 row, 2 columns for plots
+  
+  # Histogram for Cd8a
+  barplot(
+    cd8a_counts,
+    names.arg = desired_order,
+    las = 2, # Rotate sample names vertically
+    main = "Cd8a Counts",
+    xlab = "",
+    ylab = "Counts",
+    col = "skyblue",
+    cex.names = 0.7 # Adjust label size
+  )
+  
+  # Histogram for Cd4
+  barplot(
+    cd4_counts,
+    names.arg = desired_order,
+    las = 2, # Rotate sample names vertically
+    main = "Cd4 Counts",
+    xlab = "",
+    ylab = "Counts",
+    col = "lightcoral",
+    cex.names = 0.7 # Adjust label size
+  )
+  
+  # Reset plotting area
+  par(mfrow = c(1, 1))
+} else {
+  message("One or both genes (Cd8a, Cd4) are not found in the dataset.")
+}
+```
+
+
+#Differential expression with edgeR
+
+```{r}
+## Create the design matrix
+design <- model.matrix(~ 0 + group)
+colnames(design) <- levels(group)
+design
+```
+
+
+```{r}
+# Estimate the dispersion
+dgeObj <- estimateCommonDisp(dgeObj)
+dgeObj <- estimateGLMTrendedDisp(dgeObj)
+dgeObj <- estimateTagwiseDisp(dgeObj)
+```
+
+
+```{r}
+plotBCV(dgeObj)
+```
+
+```{r}
+saveRDS(dgeObj, file = "Lymphocytes_nAPCproject_RNAseq.rds") # To save the processed data in a local file
+```
+
+
+### Testing for differential expression
+
+```{r}
+#Fit the linear model
+fit <- glmQLFit(dgeObj, design, robust = TRUE)
+head(fit$coefficients)
+plotQLDisp(fit)
+```
+
+***Analysis of the CD4+ T lymphocytes***
+
+### Contrasts
+
+```{r}
+#Effect of Wip1 KO in neutrophils on CD4 T lymphocytes 
+contrast2do <-makeContrasts(contrast2do = (KO.CD4 - WT.CD4),
+                         levels = design)
+
+#Look at genes expressed across groups
+test.anov.one <- glmQLFTest(fit, contrast=contrast2do)
+summary(decideTests(test.anov.one))
+#Write plot to file
+#jpeg("name.jpg")
+plotMD(test.anov.one)
+abline(h=c(-1, 1), col="blue")
+dev.off()
+#Write top tags table of DE genes
+tagsTblANOVA.one <- topTags(test.anov.one, n=nrow(test.anov.one$table))$table
+tagsTblANOVA.one
+
+```
+
+```{r}
+library(fdrtool)
+pvalues <- tagsTblANOVA.one$PValue
+fdr <- fdrtool(pvalues, statistic=c("normal", "correlation", "pvalue"),
+        plot=TRUE, color.figure=TRUE, verbose=TRUE,
+        cutoff.method=c("fndr", "pct0", "locfdr"),
+        pct0=0.75)
+fdr.param <- data.frame(fdr$param)
+#fdr.cutoff <- fdr.param$cutoff
+fdr.cutoff <- 0.813
+```
+
+
+```{r}
+# Select the genes that pass the cutoff
+tagsTblANOVA.one.keep <- tagsTblANOVA.one$FDR <= fdr.cutoff
+DE.genes <- tagsTblANOVA.one[tagsTblANOVA.one.keep,]
+DE.genes
+```
+
+
+```{r}
+# Export the DE genes
+library(tibble)
+DE.genes.results <- as.data.frame(DE.genes)
+DE.genes.results <- tibble::rownames_to_column(DE.genes.results, "Genes")
+
+library("writexl")
+write_xlsx(DE.genes.results,"DE genes in Wip1 KO neutrophils.xlsx")
+```
+
+## Volcano plot
+```{r}
+# Short the name of the genes before generating the volcano plot
+DE.genesV <- DE.genes
+DE.genesV <- tibble::rownames_to_column(DE.genesV, "Genes")
+DE.genesV$Genes <- sub(".*_", "", DE.genesV$Genes)
+rownames(DE.genesV) <- DE.genesV$Genes
+DE.genesV$Genes <- NULL
+head(DE.genesV)
+```
+
+
+```{r}
+library(EnhancedVolcano)
+EnhancedVolcano(DE.genesV,
+    lab = rownames(DE.genesV),
+    x = 'logFC',
+    y = 'PValue',
+    pCutoff = 10e-3,
+    FCcutoff = 1,
+    legendLabels=c('Not relevant','High DE','p-value < 0.001',
+      'p-value < 0.001 & High DE'))
+```
+
+
+
+
+# Pathway analysis using gene ontology
+
+```{r}
+library(tibble)
+DE.genes2 <- as.data.frame(DE.genes)
+DE.genes2 <- tibble::rownames_to_column(DE.genes2, "Genes")
+DE.genes2$Genes <- sub("[.].*", "", DE.genes2$Genes)
+
+rownames(DE.genes2) <- DE.genes2[,1]
+DE.genes2[,1] <- NULL
+head(DE.genes2)
+```
+
+```{r}
+# Retrieve list of all genes tested:
+results <- as.data.frame(DE.genes2)
+print(head(results))
+
+# Derive list of DEGs by filtering on FDR:
+genes2 <- results$PValue < 0.05
+
+# Add gene names to that list:
+names(genes2) <- rownames(results)
+
+print(head(genes2))
+```
+
+
+
+```{r}
+DE.genes3 <- as.integer(DE.genes2$PValue<.05)
+names(DE.genes3) <- row.names(DE.genes2[DE.genes2$logFC!=0,])
+table(DE.genes3)
+
+```
+
+
+
+
+```{r}
+# Fit the Probability Weighting Function (PWF)
+library(goseq)
+library(Mus.musculus)
+pwf <- nullp(DE.genes3, "mm10","ensGene")
+```
+
+
+```{r}
+# Gene set enrichment
+go.results <- goseq(pwf, "mm10","ensGene")
+go.results
+```
+
+
+```{r}
+# Select the statistically significant
+go.results.significant <- go.results[ which(go.results$over_represented_pvalue < 0.05), ]
+go.results.significant
+```
+
+
+```{r}
+# Export the results
+library("writexl")
+write_xlsx(go.results.significant,"Neutrophil Wip1 KO Pathways analysis.xlsx")
+```
+
+
+```{r}
+# Create the rich factor (genes Up/Total genes in a pathway)
+rf <- go.results.significant$numDEInCat/go.results.significant$numInCat
+head(rf)
+go.results.significant <- cbind(go.results.significant, rf)
+go.results.significant
+```
+ 
+
+```{r}
+# Plot all over represented GO terms
+ggplot(go.results.significant, aes(x=rf,y=term)) +
+  geom_point(aes(color=over_represented_pvalue,size=numDEInCat)) +
+  scale_color_gradientn(colours = rainbow(5)) +
+  labs(
+    x='Rich Factor', y=NULL,
+    color='P-value',size='Gene\nnumber'
+  ) +
+  theme(
+    axis.title = element_text(face='bold'),
+    axis.text = element_text(face='bold')
+  )
+```
+ 
+
+```{r}
+# Plot only the GO terms related to immune response
+go.terms2plot <- subset(go.results.significant, category %in% c("GO:0004896", "GO:0045580", "GO:0050708", "GO:0099518", "GO:0061844", "GO:0000977", "GO:1903047", "GO:0051301", "GO:0016573"))
+
+ggplot(go.terms2plot, aes(x=rf,y=term)) +
+  geom_point(aes(color=over_represented_pvalue,size=numDEInCat)) +
+  scale_color_gradientn(colours = rainbow(5)) +
+  labs(
+    x='Rich Factor', y=NULL,
+    color='P-value',size='Gene\nnumber'
+  ) +
+  theme(
+    axis.title = element_text(face='bold'),
+    axis.text = element_text(face='bold')
+  )
+
+```
+
+
+
+## Let's check the under represented go terms 
+
+```{r}
+go.results.significant.under <- go.results[ which(go.results$under_represented_pvalue < 0.05), ]
+go.results.significant.under
+```
+
+
+```{r}
+# Create the rich factor (genes Up/Total genes in a pathway)
+rf2 <- go.results.significant.under$numDEInCat/go.results.significant.under$numInCat
+head(rf2)
+go.results.significant.under <- cbind(go.results.significant.under, rf2)
+go.results.significant.under
+```
+ 
+
+```{r}
+# Plot all under represented GO terms
+ggplot(go.results.significant.under, aes(x=rf2,y=term)) +
+  geom_point(aes(color=under_represented_pvalue,size=numDEInCat)) +
+  scale_color_gradientn(colours = rainbow(5)) +
+  labs(
+    x='Rich Factor', y=NULL,
+    color='P-value',size='Gene\nnumber'
+  ) +
+  theme(
+    axis.title = element_text(face='bold'),
+    axis.text = element_text(face='bold')
+  )
+```
+
+
+```{r}
+# Plot only the GO terms related to immune response
+go.terms2plot <- subset(go.results.significant.under, category %in% c("GO:0097190", "GO:0031396", "GO:0006508", "GO:0097191"))
+
+ggplot(go.terms2plot, aes(x=rf2,y=term)) +
+  geom_point(aes(color=under_represented_pvalue,size=numDEInCat)) +
+  scale_color_gradientn(colours = rainbow(5)) +
+  labs(
+    x='Rich Factor', y=NULL,
+    color='P-value',size='Gene\nnumber'
+  ) +
+  theme(
+    axis.title = element_text(face='bold'),
+    axis.text = element_text(face='bold')
+  )
+```
+
+***Analysis of the CD8+ T lymphocytes***
+
+### Contrasts
+
+```{r}
+#Effect of Wip1 KO in neutrophils on CD8 T lymphocytes 
+contrast2do <-makeContrasts(contrast2do = (KO.CD8 - WT.CD8),
+                         levels = design)
+
+#Look at genes expressed across groups
+test.anov.one <- glmQLFTest(fit, contrast=contrast2do)
+summary(decideTests(test.anov.one))
+plotMD(test.anov.one)
+abline(h=c(-1, 1), col="blue")
+dev.off()
+#Write top tags table of DE genes
+tagsTblANOVA.one <- topTags(test.anov.one, n=nrow(test.anov.one$table))$table
+tagsTblANOVA.one
+
+```
+
+```{r}
+library(fdrtool)
+pvalues <- tagsTblANOVA.one$PValue
+fdr <- fdrtool(pvalues, statistic=c("normal", "correlation", "pvalue"),
+        plot=TRUE, color.figure=TRUE, verbose=TRUE,
+        cutoff.method=c("fndr", "pct0", "locfdr"),
+        pct0=0.75)
+fdr.param <- data.frame(fdr$param)
+#fdr.cutoff <- fdr.param$cutoff
+fdr.cutoff <- 0.801
+```
+ 
+
+```{r}
+# Select the genes that pass the cutoff
+tagsTblANOVA.one.keep <- tagsTblANOVA.one$FDR <= fdr.cutoff
+DE.genes <- tagsTblANOVA.one[tagsTblANOVA.one.keep,]
+DE.genes
+```
+ 
+
+```{r}
+# Export the DE genes
+library(tibble)
+DE.genes.results <- as.data.frame(DE.genes)
+DE.genes.results <- tibble::rownames_to_column(DE.genes.results, "Genes")
+
+library("writexl")
+write_xlsx(DE.genes.results,"DE genes in Wip1 KO neutrophils.xlsx")
+```
+
+## Volcano plot 
+```{r}
+# Short the name of the genes before generating the volcano plot
+DE.genesV <- DE.genes
+DE.genesV <- tibble::rownames_to_column(DE.genesV, "Genes")
+DE.genesV$Genes <- sub(".*_", "", DE.genesV$Genes)
+
+# Identify and remove duplicate rows based on the "Genes" column
+DE.genesV <- DE.genesV[!duplicated(DE.genesV$Genes), ]
+
+rownames(DE.genesV) <- DE.genesV$Genes
+DE.genesV$Genes <- NULL
+head(DE.genesV)
+```
+
+
+```{r}
+library(EnhancedVolcano)
+EnhancedVolcano(DE.genesV,
+    lab = rownames(DE.genesV),
+    x = 'logFC',
+    y = 'PValue',
+    pCutoff = 10e-3,
+    FCcutoff = 1,
+    legendLabels=c('Not relevant','High DE','p-value < 0.001',
+      'p-value < 0.001 & High DE'))
+```
+
+# Pathway analysis using gene ontology
+
+```{r}
+library(tibble)
+DE.genes2 <- as.data.frame(DE.genes)
+DE.genes2 <- tibble::rownames_to_column(DE.genes2, "Genes")
+DE.genes2$Genes <- sub("[.].*", "", DE.genes2$Genes)
+
+rownames(DE.genes2) <- DE.genes2[,1]
+DE.genes2[,1] <- NULL
+head(DE.genes2)
+```
+
+```{r}
+# Retrieve list of all genes tested:
+results <- as.data.frame(DE.genes2)
+#print(head(results))
+
+# Derive list of DEGs by filtering on FDR:
+genes2 <- results$FDR < 0.67
+
+# Add gene names to that list:
+names(genes2) <- rownames(results)
+
+print(head(genes2))
+```
+
+```{r}
+DE.genes3 <- as.integer(DE.genes2$PValue<.05)
+names(DE.genes3) <- row.names(DE.genes2[DE.genes2$logFC!=0,])
+table(DE.genes3)
+
+```
+
+Fit the Probability Weighting Function (PWF):
+
+```{r}
+library(goseq)
+library(Mus.musculus)
+
+pwf <- nullp(DE.genes3, "mm10","ensGene")
+
+```
+
+
+```{r}
+# Gene set enrichment
+go.results <- goseq(pwf, "mm10","ensGene")
+go.results
+```
+ 
+
+```{r}
+# Select the statistically significant
+go.results.significant <- go.results[ which(go.results$over_represented_pvalue < 0.05), ]
+go.results.significant
+```
+
+
+```{r}
+# Export the results
+library("writexl")
+write_xlsx(go.results.significant,"Neutrophil Wip1 KO Pathways analysis.xlsx")
+```
+ 
+
+```{r}
+# Create the rich factor (genes Up/Total genes in a pathway)
+rf <- go.results.significant$numDEInCat/go.results.significant$numInCat
+head(rf)
+go.results.significant <- cbind(go.results.significant, rf)
+go.results.significant
+```
+
+
+```{r}
+# Plot all over represented GO terms
+ggplot(go.results.significant, aes(x=rf,y=term)) +
+  geom_point(aes(color=over_represented_pvalue,size=numDEInCat)) +
+  scale_color_gradientn(colours = rainbow(5)) +
+  labs(
+    x='Rich Factor', y=NULL,
+    color='P-value',size='Gene\nnumber'
+  ) +
+  theme(
+    axis.title = element_text(face='bold'),
+    axis.text = element_text(face='bold')
+  )
+```
+
+
+```{r}
+# Plot only the GO terms related to immune response
+go.terms2plot <- subset(go.results.significant, category %in% c("GO:0032607", "GO:1903432", "GO:0034138", "GO:0062208", "GO:0019221", "GO:0032680", "GO:0098802"))
+
+ggplot(go.terms2plot, aes(x=rf,y=term)) +
+  geom_point(aes(color=over_represented_pvalue,size=numDEInCat)) +
+  scale_color_gradientn(colours = rainbow(5)) +
+  labs(
+    x='Rich Factor', y=NULL,
+    color='P-value',size='Gene\nnumber'
+  ) +
+  theme(
+    axis.title = element_text(face='bold'),
+    axis.text = element_text(face='bold')
+  )
+```
+
+## Let's check the under represented go terms 
+
+```{r}
+go.results.significant.under <- go.results[ which(go.results$under_represented_pvalue < 0.05), ]
+go.results.significant.under
+```
+ 
+
+```{r}
+# Create the rich factor (genes Up/Total genes in a pathway)
+rf2 <- go.results.significant.under$numDEInCat/go.results.significant.under$numInCat
+head(rf2)
+go.results.significant.under <- cbind(go.results.significant.under, rf2)
+go.results.significant.under
+```
+
+
+```{r}
+# Plot all under represented GO terms
+ggplot(go.results.significant.under, aes(x=rf2,y=term)) +
+  geom_point(aes(color=under_represented_pvalue,size=numDEInCat)) +
+  scale_color_gradientn(colours = rainbow(5)) +
+  labs(
+    x='Rich Factor', y=NULL,
+    color='P-value',size='Gene\nnumber'
+  ) +
+  theme(
+    axis.title = element_text(face='bold'),
+    axis.text = element_text(face='bold')
+  )
+```
+
+
+```{r}
+# Plot only the GO terms related to immune response
+go.terms2plot <- subset(go.results.significant.under, category %in% c("GO:0008219", "GO:0043124", "GO:0071526", "GO:0070231"))
+
+ggplot(go.terms2plot, aes(x=rf2,y=term)) +
+  geom_point(aes(color=under_represented_pvalue,size=numDEInCat)) +
+  scale_color_gradientn(colours = rainbow(5)) +
+  labs(
+    x='Rich Factor', y=NULL,
+    color='P-value',size='Gene\nnumber'
+  ) +
+  theme(
+    axis.title = element_text(face='bold'),
+    axis.text = element_text(face='bold')
+  )
+```
+
+
+
+
+
+
+
+
