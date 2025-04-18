@@ -2,6 +2,7 @@
 **Bulk_RNA_seq_analyses**
 - WT vs Ppm1d/Wip1 KO neutrophils in bone marrow, blood, and tumors.
 - Ppm1d coexpression network analyses in neutrophils.
+- Deconvolution of nAPCs and TANs
 - CD4+ and CD8+ T lymphocytes from tumors with WT vs Ppm1d/Wip1 KO neutrophils.
 
 **scRNA_seq_analyses**
