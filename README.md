@@ -10,6 +10,7 @@
 
 **Other_analyses**
 - Analysis of p53-binding motifs in the promoter of CD48 in humans.
+- CD48 vs overall survival in the LUSC-TCGA cohort
 
 
 
