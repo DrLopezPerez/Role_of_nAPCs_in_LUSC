@@ -1,0 +1,182 @@
+---
+title: "Deconvolution of nAPCs and TANs"
+output: html_notebook
+---
+
+
+```{r}
+# Create a column in the metadata for the cell ID (barcode) and the cell type
+Neutrophils[["Cell_ID"]] <- rownames(Neutrophils@meta.data) 
+Neutrophils[["Cell_Type"]] <- Neutrophils@active.ident
+```
+
+
+# Deep learning deconvolution with digitalDLSorteR
+
+```{r}
+# transform the Seurat object into a SingleCellExperiment object
+library(SingleCellExperiment)
+sc_data <- as.SingleCellExperiment(Neutrophils)
+
+Gene_ID <- as.data.frame(rownames(rowData(sc_data)))
+colnames(Gene_ID) <- "Gene_ID"
+rowData(sc_data) <- Gene_ID
+```
+
+
+
+```{r}
+# Load the bulk RNAseq data (already processed and normalized)
+library(tibble)
+library(SummarizedExperiment)
+
+countdata <- read.delim("/data/lopezperezd2/Neutrophil_Deconvolution/RawCountFile.txt", row.names=1)
+countdata <- countdata[c('X2_mrp8_104T', 'X5_mrp8_133T', 'X8_mrp8_135T', 'X11_tm1c_146T', 'X14_tm1c_147T', 'X16_tm1c_148T')] # Here we select only the tumor samples
+
+colnames(countdata) <- sub("^X", "", colnames(countdata))
+countdata <- as.data.frame(countdata)
+countdata <- tibble::rownames_to_column(countdata, "Genes")
+countdata$Genes <- sub(".*_", "", countdata$Genes)
+
+# Since some gene names are now duplicated we cannot use them as row names. The following code will aggregate the counts of duplicated genes into one single gene
+countdata <- countdata %>%
+  group_by(Genes) %>%
+  summarise_at(vars("2_mrp8_104T", "5_mrp8_133T", "8_mrp8_135T", "11_tm1c_146T", "14_tm1c_147T", "16_tm1c_148T"), sum)
+gene_names_aggregated <- as.data.frame(countdata$Genes)
+countdata$Genes <- NULL
+rownames(countdata) <- gene_names_aggregated$"countdata$Genes"
+countdata <- as.matrix(countdata)
+
+sampleinfo <- read.delim("/data/lopezperezd2/Neutrophil_Deconvolution/Sampleinfo.txt", header=FALSE, row.names=1)
+sampleinfo <- as.data.frame(t(sampleinfo))
+rownames(sampleinfo) <- sampleinfo$Name
+sampleinfo <- sampleinfo[,-1]
+sampleinfo <- sampleinfo[c('2_mrp8_104T', '5_mrp8_133T', '8_mrp8_135T', '11_tm1c_146T', '14_tm1c_147T', '16_tm1c_148T'),]
+
+bulk_data <- SummarizedExperiment(assays = SimpleList(countdata),
+                                  colData = sampleinfo)
+bulk_data@colData@listData$Sample_ID <- colnames(countdata)
+bulk_data@elementMetadata@listData[["Gene_ID"]] <- rownames(countdata)
+```
+
+
+```{r}
+# Create a digitalDLSorteR object
+
+library(digitalDLSorteR)
+DDLS_object <- createDDLSobject(
+  sc.data = sc_data,
+  sc.cell.ID.column = "Cell_ID",
+  sc.gene.ID.column = "Gene_ID",
+  sc.cell.type.column = "Cell_Type",
+  sc.filt.genes.cluster = TRUE, 
+  sc.log.FC = TRUE,
+  bulk.data = bulk_data,
+  bulk.sample.ID.column = "Sample_ID",
+  bulk.gene.ID.column = "Gene_ID",
+)
+DDLS_object
+```
+
+## Generate the pseudo bulk RNA-seq samples
+```{r}
+# This is to create the probability matrix. Here we define that in the Pseudobulk data there will be 10-35% nAPCs and 65-90% TANs
+prob_Matrix <- data.frame(
+  Cell_Type = c("nAPCs", "TANs"),
+  from = c(10, 65),
+  to = c(35, 90)
+)
+
+# Generate the pseudobulk data
+DDLS_object <- generateBulkCellMatrix(
+  object = DDLS_object,
+  cell.ID.column = "Cell_ID",
+  cell.type.column = "Cell_Type",
+  prob.design = prob_Matrix,
+  num.bulk.samples = 20000,
+  n.cells = 100,
+  verbose = TRUE
+)
+
+DDLS_object <- simBulkProfiles(
+  object = DDLS_object, 
+  type.data = "both",
+  pseudobulk.function = "AddRawCount",
+  file.backend = "Neu_pseudobulk_samples.h5", #This is to store the pseudobulk RNA-seq samples in a H5 FILE
+  block.processing = TRUE,
+  block.size = 1000, 
+  threads = 2
+)
+```
+
+## Train the Deep Learning network (trainDigitalDLSorterModel implements by default two hidden layers with 200 neurons each)
+```{r}
+library(reticulate)
+library(tensorflow)
+
+DDLS_object <- trainDDLSModel(
+  object = DDLS_object, scaling = "standardize", batch.size = 12
+)
+
+# DDLS_object will contain a DigitalDLSorterDNN object with all the information associated with the model in the trained.model slot: a keras.engine.sequential.Sequential object with the trained model, metrics and loss function histories during training, and prediction results on test data.
+```
+
+
+```{r}
+# Model evaluation
+
+DDLS_object <- calculateEvalMetrics(object = DDLS_object)
+
+corrExpPredPlot(
+  DDLS_object,
+  color.by = "CellType",
+  size.point = 1,
+  corr = "both"
+)
+
+corrExpPredPlot(
+  DDLS_object,
+  color.by = "CellType",
+  facet.by = "CellType",
+  size.point = 1, 
+  filter.sc = FALSE,
+  corr = "both"
+)
+```
+
+## Deconvolution of our RNA-seq data
+```{r}
+DDLS_object <- deconvDDLSObj(
+  object = DDLS_object, 
+  name.data = "Bulk.DT",
+  normalize = TRUE,
+  scaling = "standardize",
+  verbose = FALSE
+)
+## plot results
+barPlotCellTypes(
+  DDLS_object, name.data = "Bulk.DT", 
+  rm.x.text = FALSE,  # Keep x-axis labels
+   color.line = "black"
+)
+```
+
+
+```{r}
+# Table to export the results
+decon_table <- DDLS_object@deconv.results[["Bulk.DT"]]
+#Add a column with the group name
+decon_table <- as.data.frame(decon_table)
+sample_group <- c("KO", "KO", "KO", "WT", "WT", "WT")
+decon_table$sample_group <-sample_group
+decon_table
+```
+
+
+
+
+
+
+
+
+
