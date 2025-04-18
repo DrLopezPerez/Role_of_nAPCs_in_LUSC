@@ -1,0 +1,214 @@
+---
+title: "CD48 vs overall survival in the TCGA-LUSC cohort"
+output: html_notebook
+---
+
+```{r}
+library(TCGAbiolinks)
+library(survminer)
+library(survival)
+library(SummarizedExperiment)
+library(tidyverse)
+library(DESeq2)
+```
+
+# Get the clinical data
+```{r}
+# Get the data of our cohort of interest
+
+clinical_data <- GDCquery_clinic("TCGA-LUSC")
+any(colnames(clinical_data) %in% c("vital_status", "days_to_last_follow_up", "days_to_death"))
+which(colnames(clinical_data) %in% c("vital_status", "days_to_last_follow_up", "days_to_death"))
+clinical_data[,c(9,39,45)] #This is the position of our columns of interest
+```
+
+
+```{r}
+# Extract the clinical data of interest
+
+table(clinical_data$vital_status)
+clinical_data$deceased <- ifelse(clinical_data$vital_status == "Alive", FALSE, TRUE)
+
+# create an "overall survival" variable that is equal to days_to_death for dead patients, and to days_to_last_follow_up for patients who are still alive
+clinical_data$overall_survival <- ifelse(clinical_data$vital_status == "Alive",
+                                         clinical_data$days_to_last_follow_up,
+                                         clinical_data$days_to_death)
+
+```
+
+
+# Get the RNA-seq data
+```{r}
+# build a query to get gene expression data for entire cohort
+query_data_all = GDCquery(
+  project = "TCGA-LUSC",
+  data.category = "Transcriptome Profiling", 
+  experimental.strategy = "RNA-Seq",
+  workflow.type = "STAR - Counts",
+  data.type = "Gene Expression Quantification",
+  sample.type = "Primary Tumor",
+  access = "open")
+
+output_data <- getResults(query_data_all)
+
+tumor <- output_data
+
+tumor
+
+# get gene expression data  
+query_data <- GDCquery(
+  project = "TCGA-LUSC",
+  data.category = "Transcriptome Profiling", 
+  experimental.strategy = "RNA-Seq",
+  workflow.type = "STAR - Counts",
+  data.type = "Gene Expression Quantification",
+  sample.type = c("Primary Tumor", "Solid Tissue Normal"),
+  access = "open",
+  barcode = tumor)
+
+# download data
+GDCdownload(query_data)
+```
+
+```{r}
+# get counts
+tcga_data <- GDCprepare(query_data, summarizedExperiment = TRUE)
+data_matrix <- assay(tcga_data, "unstranded")
+data_matrix[1:10,1:10]
+
+
+# Extract gene and sample metadata from summarizedExperiment object
+gene_metadata <- as.data.frame(rowData(tcga_data))
+coldata <- as.data.frame(colData(tcga_data))
+
+
+# vst transform counts to be used in survival analysis 
+# Setting up countData object   
+dds <- DESeqDataSetFromMatrix(countData = data_matrix,
+                              colData = coldata,
+                              design = ~ 1)
+
+# Removing genes with sum total of 10 reads across all samples
+keep <- rowSums(counts(dds)) >= 10
+dds <- dds[keep,]
+
+
+# vst 
+vsd <- vst(dds, blind=FALSE)
+data_matrix_vst <- assay(vsd)
+data_matrix_vst[1:10,1:10]
+```
+
+
+# Split the cohort in high or low expression using the median
+```{r}
+# get median value
+median_value <- median(data_gene$counts)
+
+# denote which cases have higher or lower expression than median count
+data_gene$strata <- ifelse(data_gene$counts >= median_value, "HIGH", "LOW")
+```
+
+
+```{r}
+# Add clinical information to data_gene
+data_gene$case_id <- gsub('-01.*', '', data_gene$case_id)
+data_gene <- merge(data_gene, clinical_data, by.x = 'case_id', by.y = 'submitter_id')
+```
+
+
+# Fit the survival curve
+```{r}
+fit <- survfit(Surv(overall_survival, deceased) ~ strata, data = data_gene)
+fit
+ggsurvplot(fit,
+           data = data_gene,
+           pval = T,
+           risk.table = T)
+
+
+fit2 <- survdiff(Surv(overall_survival, deceased) ~ strata, data = data_gene)
+fit2
+
+```
+
+
+***Now we will repeat the analysis but splitting the cohort in local tumors (stages I and II) and advanced tumors (stages III and IV)***
+
+# Local tumors (stages I and II)
+```{r}
+data_gene_local <- data_gene[(which(data_gene$ajcc_pathologic_stage %in% c("Stage I", "Stage IA", "Stage IB", "Stage II", "Stage IIA", "Stage IIB"))),]
+data_gene_local <- unique(data_gene_local) #This is to remove the duplicated columns generated in the previous step
+unique(data_gene_local$ajcc_pathologic_stage) #This is to check that we selected all the local stages
+```
+
+
+```{r}
+# get median value
+median_value <- median(data_gene_local$counts)
+
+# denote which cases have higher or lower expression than median count
+data_gene_local$strata <- ifelse(data_gene_local$counts >= median_value, "HIGH", "LOW")
+```
+
+
+```{r}
+# fitting survival curve 
+fit <- survfit(Surv(overall_survival, deceased) ~ strata, data = data_gene_local)
+fit
+ggsurvplot(fit,
+           data = data_gene_local,
+           pval = T,
+           risk.table = T)
+
+
+fit2 <- survdiff(Surv(overall_survival, deceased) ~ strata, data = data_gene_local)
+fit2
+
+```
+
+
+
+# Advanced tumors (stages III and IV) 
+```{r}
+data_gene_advanced <- data_gene[(which(data_gene$ajcc_pathologic_stage %in% c("Stage IIIB", "Stage IV"))),]
+unique(data_gene_advanced$ajcc_pathologic_stage)
+```
+
+
+```{r}
+# get median value
+median_value <- median(data_gene_advanced$counts)
+
+# denote which cases have higher or lower expression than median count
+data_gene_advanced$strata <- ifelse(data_gene_advanced$counts >= median_value, "HIGH", "LOW")
+```
+
+
+```{r}
+# fitting survival curve 
+fit <- survfit(Surv(overall_survival, deceased) ~ strata, data = data_gene_advanced)
+fit
+ggsurvplot(fit,
+           data = data_gene_advanced,
+           pval = T,
+           risk.table = T)
+
+
+fit2 <- survdiff(Surv(overall_survival, deceased) ~ strata, data = data_gene_advanced)
+fit2
+
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
