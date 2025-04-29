@@ -160,12 +160,26 @@ head(Neu.de.markers, n = 10)
 ## Plot nAPC and TAN markers
 ```{r}
 DefaultAssay(Neutrophils) <- "RNA"
-markers.to.plot <- c("H2-Aa", "H2-Ab1", "H2-Eb1", "H2-M3", "H2-DMb1", "H2-DMa", "Cd86", "Cd48", "Cd74", "Cd274")
+markers.to.plot <- c("H2-Aa", "H2-Ab1", "H2-Eb1", "H2-M3", "H2-DMb1", "H2-DMa", "Cd86", "Cd48", "Cd74")
 DotPlot(Neutrophils, features = markers.to.plot) + RotatedAxis()
 
-markers.to.plot <- c("Ccl3", "Il1b", "Mmp9", "Adam8")
-DotPlot(Neutrophils, features = markers.to.plot) + RotatedAxis()
+markers.to.plot <- c("Ccl3", "Vegfa", "Cxcr4")
+DotPlot(Neutrophils, features = markers.to.plot) + RotatedAxis() +
+  scale_size_continuous(limits = c(20, 100))
+
+markers.to.plot <- c("H2-Aa", "H2-Ab1", "H2-Eb1", "H2-M3", "H2-DMb1", "H2-DMa", "Cd86", "Cd48", "Cd74", "Itgax", "Ccl3", "Vegfa", "Cxcr4")
+DotPlot(Neutrophils, features = markers.to.plot) + RotatedAxis() +
+  scale_size_continuous(limits = c(1, 100)) +
+  # now force the color legend above the size legend
+  guides(
+    color = guide_colorbar(order = 1, title = "Average Expression"),
+    size  = guide_legend(order = 2, title = "Percent Expressed")
+  ) 
 
 ```
 
+```{r}
+markers.to.plot <- c("Ppm1d", "Trp53")
+DotPlot(Neutrophils, features = markers.to.plot, scale = FALSE) + RotatedAxis()
+```
 
