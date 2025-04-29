@@ -1,0 +1,472 @@
+---
+title: "Human scRNA seq of LUSC tumors"
+output: html_notebook
+---
+
+```{r}
+library(Seurat)
+library(dplyr)
+library(Matrix)
+library(ggplot2)
+library(ggpubr)
+library(patchwork)
+library(tidyverse)
+library(metap)
+library(irlba)
+```
+
+# Load only the LUSC (Lung squamous cell carcinoma) patients from the NSCLC dataset
+```{r}
+P22 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P22.txt')
+P31 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P31.txt')
+P1 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P1.txt')
+P41 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P41.txt')
+P14 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P14.txt')
+P23 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P23.txt')
+P36 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P36.txt')
+P7 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P7.txt')
+P17 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P17.txt')
+P10 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P10.txt')
+P4 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P4.txt')
+P25 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P25.txt')
+P3 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P3.txt')
+P6 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P6.txt')
+P19 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P19.txt')
+P27 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P27.txt')
+P15 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P15.txt')
+P40 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P40.txt')
+P30 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P30.txt')
+P37 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P37.txt')
+P18 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P18.txt')
+P26 <- read.delim('~/OneDrive - National Institutes of Health/R notebooks/Neutrophils in lung cancer/Data/P26.txt')
+```
+
+
+# Process the data 
+```{r}
+data_seurat22 <- CreateSeuratObject(counts = P22, project = "P22", min.cells = 3, min.features = 200)
+data_seurat31 <- CreateSeuratObject(counts = P31, project = "P31", min.cells = 3, min.features = 200)
+data_seurat1 <- CreateSeuratObject(counts = P1, project = "P1", min.cells = 3, min.features = 200)
+data_seurat41 <- CreateSeuratObject(counts = P41, project = "P41", min.cells = 3, min.features = 200)
+data_seurat14 <- CreateSeuratObject(counts = P14, project = "P14", min.cells = 3, min.features = 200)
+data_seurat23 <- CreateSeuratObject(counts = P23, project = "P23", min.cells = 3, min.features = 200)
+data_seurat36 <- CreateSeuratObject(counts = P36, project = "P36", min.cells = 3, min.features = 200)
+data_seurat7 <- CreateSeuratObject(counts = P7, project = "P7", min.cells = 3, min.features = 200)
+data_seurat17 <- CreateSeuratObject(counts = P17, project = "P17", min.cells = 3, min.features = 200)
+data_seurat10 <- CreateSeuratObject(counts = P10, project = "P10", min.cells = 3, min.features = 200)
+data_seurat4 <- CreateSeuratObject(counts = P4, project = "P4", min.cells = 3, min.features = 200)
+data_seurat25 <- CreateSeuratObject(counts = P25, project = "P25", min.cells = 3, min.features = 200)
+data_seurat3 <- CreateSeuratObject(counts = P3, project = "P3", min.cells = 3, min.features = 200)
+data_seurat6 <- CreateSeuratObject(counts = P6, project = "P6", min.cells = 3, min.features = 200)
+data_seurat19 <- CreateSeuratObject(counts = P19, project = "P19", min.cells = 3, min.features = 200)
+data_seurat27 <- CreateSeuratObject(counts = P27, project = "P27", min.cells = 3, min.features = 200)
+data_seurat15 <- CreateSeuratObject(counts = P15, project = "P15", min.cells = 3, min.features = 200)
+data_seurat40 <- CreateSeuratObject(counts = P40, project = "P40", min.cells = 3, min.features = 200)
+data_seurat30 <- CreateSeuratObject(counts = P30, project = "P30", min.cells = 3, min.features = 200)
+data_seurat37 <- CreateSeuratObject(counts = P37, project = "P37", min.cells = 3, min.features = 200)
+data_seurat18 <- CreateSeuratObject(counts = P18, project = "P18", min.cells = 3, min.features = 200)
+data_seurat26 <- CreateSeuratObject(counts = P26, project = "P26", min.cells = 3, min.features = 200)
+```
+
+
+```{r}
+data_seurat22[["percent.mt"]] <- PercentageFeatureSet(data_seurat22, pattern = "^MT-")
+data_seurat31[["percent.mt"]] <- PercentageFeatureSet(data_seurat31, pattern = "^MT-")
+data_seurat1[["percent.mt"]] <- PercentageFeatureSet(data_seurat1, pattern = "^MT-")
+data_seurat41[["percent.mt"]] <- PercentageFeatureSet(data_seurat41, pattern = "^MT-")
+data_seurat14[["percent.mt"]] <- PercentageFeatureSet(data_seurat14, pattern = "^MT-")
+data_seurat23[["percent.mt"]] <- PercentageFeatureSet(data_seurat23, pattern = "^MT-")
+data_seurat36[["percent.mt"]] <- PercentageFeatureSet(data_seurat36, pattern = "^MT-")
+data_seurat7[["percent.mt"]] <- PercentageFeatureSet(data_seurat7, pattern = "^MT-")
+data_seurat17[["percent.mt"]] <- PercentageFeatureSet(data_seurat17, pattern = "^MT-")
+data_seurat10[["percent.mt"]] <- PercentageFeatureSet(data_seurat10, pattern = "^MT-")
+data_seurat4[["percent.mt"]] <- PercentageFeatureSet(data_seurat4, pattern = "^MT-")
+data_seurat25[["percent.mt"]] <- PercentageFeatureSet(data_seurat25, pattern = "^MT-")
+data_seurat3[["percent.mt"]] <- PercentageFeatureSet(data_seurat3, pattern = "^MT-")
+data_seurat6[["percent.mt"]] <- PercentageFeatureSet(data_seurat6, pattern = "^MT-")
+data_seurat19[["percent.mt"]] <- PercentageFeatureSet(data_seurat19, pattern = "^MT-")
+data_seurat27[["percent.mt"]] <- PercentageFeatureSet(data_seurat27, pattern = "^MT-")
+data_seurat15[["percent.mt"]] <- PercentageFeatureSet(data_seurat15, pattern = "^MT-")
+data_seurat40[["percent.mt"]] <- PercentageFeatureSet(data_seurat40, pattern = "^MT-")
+data_seurat30[["percent.mt"]] <- PercentageFeatureSet(data_seurat30, pattern = "^MT-")
+data_seurat37[["percent.mt"]] <- PercentageFeatureSet(data_seurat37, pattern = "^MT-")
+data_seurat18[["percent.mt"]] <- PercentageFeatureSet(data_seurat18, pattern = "^MT-")
+data_seurat26[["percent.mt"]] <- PercentageFeatureSet(data_seurat26, pattern = "^MT-")
+```
+
+```{r}
+data_seurat22 <- subset(data_seurat22, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30) 
+data_seurat31 <- subset(data_seurat31, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat1 <- subset(data_seurat1, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat41 <- subset(data_seurat41, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat14 <- subset(data_seurat14, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat23 <- subset(data_seurat23, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat36 <- subset(data_seurat36, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat7 <- subset(data_seurat7, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat17 <- subset(data_seurat17, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat10 <- subset(data_seurat10, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat4 <- subset(data_seurat4, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat25 <- subset(data_seurat25, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat3 <- subset(data_seurat3, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30) 
+data_seurat6 <- subset(data_seurat6, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat19 <- subset(data_seurat19, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat27 <- subset(data_seurat27, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat15 <- subset(data_seurat15, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat40 <- subset(data_seurat40, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat30 <- subset(data_seurat30, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat37 <- subset(data_seurat37, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat18 <- subset(data_seurat18, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+data_seurat26 <- subset(data_seurat26, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 30)
+```
+
+```{r}
+data_seurat22 <- NormalizeData(data_seurat22, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat31 <- NormalizeData(data_seurat31, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat1 <- NormalizeData(data_seurat1, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat41 <- NormalizeData(data_seurat41, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat14 <- NormalizeData(data_seurat14, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat23 <- NormalizeData(data_seurat23, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat36 <- NormalizeData(data_seurat36, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat7 <- NormalizeData(data_seurat7, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat17 <- NormalizeData(data_seurat17, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat10 <- NormalizeData(data_seurat10, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat4 <- NormalizeData(data_seurat4, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat25 <- NormalizeData(data_seurat25, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat3 <- NormalizeData(data_seurat3, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat6 <- NormalizeData(data_seurat6, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat19 <- NormalizeData(data_seurat19, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat27 <- NormalizeData(data_seurat27, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat15 <- NormalizeData(data_seurat15, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat40 <- NormalizeData(data_seurat40, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat30 <- NormalizeData(data_seurat30, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat37 <- NormalizeData(data_seurat37, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat18 <- NormalizeData(data_seurat18, normalization.method = "LogNormalize", scale.factor = 10000)
+data_seurat26 <- NormalizeData(data_seurat26, normalization.method = "LogNormalize", scale.factor = 10000)
+
+LUSC.list <- c(data_seurat22, data_seurat31, data_seurat1, data_seurat41, data_seurat14, data_seurat23, data_seurat36, data_seurat7, data_seurat17, data_seurat10, data_seurat4, data_seurat25, data_seurat3, data_seurat6, data_seurat19, data_seurat27, data_seurat15, data_seurat40, data_seurat30, data_seurat37, data_seurat18, data_seurat26)
+```
+
+```{r}
+LUSC.list <- lapply(X = LUSC.list, FUN = function(x) {
+    x <- FindVariableFeatures(x, selection.method = "vst", nfeatures = 2000)
+})
+```
+
+# Create an integrated data assay with the information of all patients
+```{r}
+features1 <- SelectIntegrationFeatures(object.list = LUSC.list)
+LUSC.list <- lapply(X = LUSC.list, FUN = function(x) {
+    x <- ScaleData(x, features = features1, verbose = FALSE)
+    x <- RunPCA(x, features = features1, verbose = FALSE)
+})
+```
+
+```{r}
+cell.anchors <- FindIntegrationAnchors(object.list = LUSC.list, anchor.features = features1, reduction = "rpca")
+immune.combined <- IntegrateData(anchorset = cell.anchors) # This command creates an 'integrated' data assay
+DefaultAssay(immune.combined) <- "integrated" # With this command we especify that we want to use the 'integrated' data assay 
+```
+
+# Data scalation and PCA
+```{r}
+immune.combined <- ScaleData(immune.combined, verbose = FALSE)
+immune.combined <- RunPCA(immune.combined, npcs = 30, verbose = FALSE)
+DimPlot(immune.combined, reduction = "pca")
+
+#immune.combined_JS <- JackStraw(immune.combined, dims = 30)
+#immune.combined_JS <- ScoreJackStraw(immune.combined_JS, dims = 1:30)
+#JackStrawPlot(immune.combined_JS, dims = 1:30)
+```
+
+# Clustering
+```{r}
+immune.combined <- FindNeighbors(immune.combined, reduction = "pca", dims = 1:30)
+immune.combined <- FindClusters(immune.combined, resolution = 0.5)
+immune.combined <- RunUMAP(immune.combined, reduction = "pca", dims = 1:30)
+DimPlot(immune.combined, reduction = "umap")
+```
+
+# Identify differentially expressed markers
+```{r}
+cluster0.markers <- FindMarkers(immune.combined, ident.1 = 0, min.pct = 0.25)
+head(cluster0.markers, n = 10)
+
+cluster1.markers <- FindMarkers(immune.combined, ident.1 = 1, min.pct = 0.25)
+head(cluster1.markers, n = 10)
+
+cluster2.markers <- FindMarkers(immune.combined, ident.1 = 2, min.pct = 0.25)
+head(cluster2.markers, n = 10)
+
+cluster3.markers <- FindMarkers(immune.combined, ident.1 = 3, min.pct = 0.25)
+head(cluster3.markers, n = 10)
+
+cluster4.markers <- FindMarkers(immune.combined, ident.1 = 4, min.pct = 0.25)
+head(cluster4.markers, n = 10)
+
+cluster5.markers <- FindMarkers(immune.combined, ident.1 = 5, min.pct = 0.25)
+head(cluster5.markers, n = 10)
+
+cluster6.markers <- FindMarkers(immune.combined, ident.1 = 6, min.pct = 0.25)
+head(cluster6.markers, n = 10)
+
+cluster7.markers <- FindMarkers(immune.combined, ident.1 = 7, min.pct = 0.25)
+head(cluster7.markers, n = 10)
+
+cluster8.markers <- FindMarkers(immune.combined, ident.1 = 8, min.pct = 0.25)
+head(cluster8.markers, n = 10)
+
+cluster9.markers <- FindMarkers(immune.combined, ident.1 = 9, min.pct = 0.25)
+head(cluster9.markers, n = 10)
+
+cluster10.markers <- FindMarkers(immune.combined, ident.1 = 10, min.pct = 0.25)
+head(cluster10.markers, n = 10)
+
+cluster11.markers <- FindMarkers(immune.combined, ident.1 = 11, min.pct = 0.25)
+head(cluster11.markers, n = 10)
+
+cluster12.markers <- FindMarkers(immune.combined, ident.1 = 12, min.pct = 0.25)
+head(cluster12.markers, n = 10)
+
+cluster13.markers <- FindMarkers(immune.combined, ident.1 = 13, min.pct = 0.25)
+head(cluster13.markers, n = 10)
+
+cluster14.markers <- FindMarkers(immune.combined, ident.1 = 14, min.pct = 0.25)
+head(cluster14.markers, n = 10)
+
+cluster15.markers <- FindMarkers(immune.combined, ident.1 = 15, min.pct = 0.25)
+head(cluster15.markers, n = 10)
+
+cluster16.markers <- FindMarkers(immune.combined, ident.1 = 16, min.pct = 0.25)
+head(cluster16.markers, n = 10)
+
+cluster17.markers <- FindMarkers(immune.combined, ident.1 = 17, min.pct = 0.25)
+head(cluster17.markers, n = 10)
+
+cluster18.markers <- FindMarkers(immune.combined, ident.1 = 18, min.pct = 0.25)
+head(cluster18.markers, n = 10)
+
+cluster19.markers <- FindMarkers(immune.combined, ident.1 = 19, min.pct = 0.25)
+head(cluster19.markers, n = 10)
+```
+
+# Check the expression of some canonical cell markers.
+```{r}
+immune.combined <- JoinLayers(
+  object = immune.combined,
+  assay  = "RNA"
+)
+
+# set the active assay to RNA
+DefaultAssay(immune.combined) <- "RNA"
+```
+
+
+## Endothelial cells (CLDN5, VWF, PECAM1)
+```{r}
+FeaturePlot(immune.combined, features = c("CLDN5", "VWF", "PECAM1"), min.cutoff = "q9")
+```
+
+## Epithelial cells (CAPS, SNTN)
+```{r}
+FeaturePlot(immune.combined, features = c("CAPS", "SNTN"), min.cutoff = "q9")
+```
+
+## Alveolar cells (CLDN18, AQP4)
+```{r}
+FeaturePlot(immune.combined, features = c("CLDN18", "AQP4"), min.cutoff = "q9")
+```
+
+## Cancer cells (EPCAM + Negative for lung epithelial markers)
+```{r}
+FeaturePlot(immune.combined, features = c("VWF", "SNTN", "EPCAM"), min.cutoff = "q9")
+```
+
+## Fibroblasts (COL1A1, COL1A2, DCN)
+```{r}
+FeaturePlot(immune.combined, features = c("COL1A1", "COL1A2", "DCN"), min.cutoff = "q9")
+```
+
+## T cells (CD3D, CD3E, CD3G)
+```{r}
+FeaturePlot(immune.combined, features = c("CD3D", "CD3E", "CD3G"), min.cutoff = "q9")
+```
+
+## B cells (CD79A, CD79B)
+```{r}
+FeaturePlot(immune.combined, features = c("CD79A", "CD79B"), min.cutoff = "q9")
+```
+
+## Neutrophils (CSF3R, S100A8, S100A9)
+```{r}
+FeaturePlot(immune.combined, features = c("CSF3R", "S100A8", "S100A9"), min.cutoff = "q9")
+```
+
+## Follicular dendritic cells (FDCSP)
+```{r}
+FeaturePlot(immune.combined, features = c("FDCSP"), min.cutoff = "q9")
+```
+
+## Mast cells (GATA2, TPSAB1, TPSB2)
+```{r}
+FeaturePlot(immune.combined, features = c("GATA2", "TPSAB1", "TPSB2"), min.cutoff = "q9")
+```
+
+
+# Rename the cell types of interest
+```{r}
+immune.combined <- RenameIdents(immune.combined, `0` = "Tumor Cluster1", `1` = "1", `2` = "Tumor Cluster2",
+    `3` = "3", `4` = "Myeloid cluster 1", `5` = "Tumor Cluster3", `6` = "Fibroblasts", `7` = "Myeloid cluster 2", `8` = "8", `9` = "T cells",
+    `10` = "Tumor Cluster4", `11` = "B cells cluster 1", `12` = "Neutrophils", `13` = "Tumor Cluster5", `14` = "Epithelial cells", `15` = "Endothelial cells", `16` = "16", `17` = "B cells cluster 2", `18` = "Mast cells", `19` = "19")
+DimPlot(immune.combined, label = TRUE, label.size = 2)
+```
+
+
+# Identify nAPCs and TANs inside the Neutrophil cluster
+```{r}
+DefaultAssay(immune.combined) <- "integrated" 
+
+immune.combined <- FindSubCluster(immune.combined, "Neutrophils", "integrated_snn", subcluster.name = "Neutrophil.subpopulations",  resolution = 2, algorithm = 1) #We use the FindSubCluster function to keep all the information in the same object
+
+Neu_sub <- subset(immune.combined, idents = "Neutrophils") 
+DimPlot(Neu_sub, reduction = "umap", group.by = "Neutrophil.subpopulations", label = FALSE, label.size = 2)
+```
+
+
+```{r}
+DefaultAssay(Neu_sub) <- "RNA"
+Idents(Neu_sub) <- Neu_sub@meta.data[["Neutrophil.subpopulations"]]
+markers.to.plot <- c("CD48", "CD74", "ITGAX", "HLA-DPA1", "HLA-DPB1", "HLA-DRA", "HLA-DRB1", "CD86")
+DotPlot(Neu_sub, features = markers.to.plot, group.by = "Neutrophil.subpopulations") + RotatedAxis()
+
+```
+
+```{r}
+# Subset to neutrophils and set their idents
+Neu_sub <- subset(immune.combined, idents = "Neutrophils")
+Idents(Neu_sub) <- Neu_sub@meta.data$Neutrophil.subpopulations
+
+Neu_sub <- RenameIdents(
+  Neu_sub,
+  `Neutrophils_0` = "nAPCs",
+  `Neutrophils_1` = "TANs",
+  `Neutrophils_2` = "TANs",
+  `Neutrophils_3` = "nAPCs",
+  `Neutrophils_4` = "TANs",
+  `Neutrophils_5` = "TANs",
+  `Neutrophils_6` = "TANs",
+  `Neutrophils_7` = "nAPCs",
+  `Neutrophils_8` = "nAPCs",
+  `Neutrophils_9` = "TANs",
+  `Neutrophils_10` = "TANs"
+  
+)
+
+
+
+```
+
+```{r}
+# Visualise with the new labels
+DimPlot(
+  Neu_sub,
+  reduction = "umap",
+  label      = FALSE,
+  label.size = 3,
+  cols = c("nAPCs" = "#00BFC4", "TANs" = "#F8766D") 
+)+
+  xlim(c(-6, 0)) +
+  ylim(c(2, 11))
+```
+
+```{r}
+DefaultAssay(Neu_sub) <- "RNA"
+markers.to.plot <- c("CD48", "CD74", "ITGAX", "HLA-DPA1", "HLA-DPB1", "HLA-DRA", "HLA-DRB1", "HLA-DQA1", "HLA-DQB1", "HLA-DMB", "HLA-DMA", "CD86")
+DotPlot(Neu_sub, features = markers.to.plot) + RotatedAxis()
+
+markers.to.plot <- c("CCL3", "VEGFA", "CXCR4")
+DotPlot(Neu_sub, features = markers.to.plot) + RotatedAxis()
+```
+
+```{r}
+library(Seurat)
+library(ggplot2)
+
+DefaultAssay(Neu_sub) <- "RNA"
+
+markers.to.plot <- c(
+  "HLA-DPA1","HLA-DPB1","HLA-DRA","HLA-DRB1",
+  "HLA-DQA1","HLA-DQB1","HLA-DMB","HLA-DMA",
+  "CD86","CD48","CD74","ITGAX","CCL3","VEGFA","CXCR4"
+)
+
+# define the exact cluster order you want
+all_clusters  <- levels(Idents(Neu_sub))
+others        <- setdiff(all_clusters, c("nAPCs","TANs"))
+desired_order <- c("nAPCs","TANs", others)
+
+# reset the factor levels on the identities
+Idents(Neu_sub) <- factor(
+  x      = Idents(Neu_sub),
+  levels = desired_order
+)
+
+# plot
+DotPlot(Neu_sub, features = markers.to.plot) +
+  RotatedAxis() +
+  # your size scale
+  scale_size_continuous(limits = c(1, 100)) +
+  # flip the y‐axis so nAPCs is at the top
+  scale_y_discrete(limits = rev(desired_order)) +
+  # now force the color legend above the size legend
+  guides(
+    color = guide_colorbar(order = 1, title = "Average Expression"),
+    size  = guide_legend(order = 2, title = "Percent Expressed")
+  ) +
+  theme(
+    axis.title   = element_blank(),
+    axis.text.x  = element_text(angle = 45, hjust = 1)
+  )
+
+```
+
+```{r}
+library(Seurat)
+library(ggplot2)
+
+DefaultAssay(Neu_sub) <- "RNA"
+
+markers.to.plot <- c(
+  "PPM1D","TP53"
+)
+
+# define the exact cluster order you want
+all_clusters  <- levels(Idents(Neu_sub))
+others        <- setdiff(all_clusters, c("nAPCs","TANs"))
+desired_order <- c("nAPCs","TANs", others)
+
+# reset the factor levels on the identities
+Idents(Neu_sub) <- factor(
+  x      = Idents(Neu_sub),
+  levels = desired_order
+)
+
+# plot
+DotPlot(Neu_sub, features = markers.to.plot) +
+  RotatedAxis() +
+  # your size scale
+  scale_size_continuous(limits = c(0.1, 30)) +
+  # flip the y‐axis so nAPCs is at the top
+  scale_y_discrete(limits = rev(desired_order)) +
+  # now force the color legend above the size legend
+  guides(
+    color = guide_colorbar(order = 1, title = "Average Expression"),
+    size  = guide_legend(order = 2, title = "Percent Expressed")
+  ) +
+  theme(
+    axis.title   = element_blank(),
+    axis.text.x  = element_text(angle = 45, hjust = 1)
+  )
+
+```
+
+
