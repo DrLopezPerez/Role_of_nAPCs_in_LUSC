@@ -1,0 +1,533 @@
+---
+title: "Ligand-Receptor Pathway Enrichment Analysis"
+output: html_notebook
+---
+
+```{r}
+library(ktplots)
+library(readr)
+
+interaction_edges <- read_csv("OneDrive - National Institutes of Health/Neutrophil RNAseq/Cell-Neu interaction analysis/Results/interaction_edges.csv")
+means_data <- read_csv("OneDrive - National Institutes of Health/Neutrophil RNAseq/Cell-Neu interaction analysis/Results/means_data.csv")
+significant_means_data <- read_csv("OneDrive - National Institutes of Health/Neutrophil RNAseq/Cell-Neu interaction analysis/Results/significant_means_data.csv")
+pvals_data <- read_csv("OneDrive - National Institutes of Health/Neutrophil RNAseq/Cell-Neu interaction analysis/Results/pvals_data.csv")
+
+```
+
+
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(enrichR)
+
+# Filter for interactions between nAPCs and Exhausted CD8+ T lymphocytes
+interactions <- significant_means_data %>%
+  filter(`nAPCs|Exhausted CD8+ T lymphocytes` > 0)
+
+# Extract unique genes involved in these interactions
+genes <- unique(c(interactions$gene_a, interactions$gene_b))
+
+# Perform enrichment analysis
+enriched <- enrichr(genes, databases = c("KEGG_2021_Human", "GO_Biological_Process_2021"))
+
+# Plot top enriched KEGG pathways
+top_kegg <- enriched$KEGG_2021_Human %>%
+  top_n(10, -log10(P.value))
+
+ggplot(top_kegg, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(x = "Pathway", y = "-log10(P-value)", 
+       title = "Top Enriched KEGG Pathways in nAPCs - Exhausted CD8+ T lymphocytes Interactions")
+
+# Plot top enriched GO Biological Processes
+top_go <- enriched$GO_Biological_Process_2021 %>%
+  top_n(10, -log10(P.value))
+
+ggplot(top_go, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "lightgreen") +
+  coord_flip() +
+  labs(x = "Biological Process", y = "-log10(P-value)", 
+       title = "Top Enriched GO Biological Processes in nAPCs - Exhausted CD8+ T lymphocytes Interactions")
+
+# Print top interactions
+top_interactions <- interactions %>%
+  arrange(desc(`nAPCs|Exhausted CD8+ T lymphocytes`)) %>%
+  select(interacting_pair, `nAPCs|Exhausted CD8+ T lymphocytes`) %>%
+  head(10)
+
+print(top_interactions)
+
+```
+
+```{r}
+# Define the GO terms you're interested in
+go_terms <- c(
+  "positive regulation of cell migration (GO:0030335)",
+  "positive regulation of T cell proliferation (GO:0042102)",
+  "positive regulation of T cell activation (GO:0050870)",
+  "positive regulation of tyrosine phosphorylation of STAT protein (GO:0042531)",
+  "positive regulation of chemokine production (GO:0032722)",
+  "positive regulation of tumor necrosis factor superfamily cytokine production (GO:1903557)",
+  "positive regulation of production of molecular mediator of immune response (GO:0002702)",
+  "negative regulation of programmed cell death (GO:0043069)",
+  "positive regulation of interleukin-6 production (GO:0032755)",
+  "positive regulation of interleukin-2 production (GO:0032743)"
+)
+
+# Filter the enrichment results for these terms
+filtered_enrichment <- enriched$GO_Biological_Process_2021 %>%
+  filter(Term %in% go_terms) %>%
+  mutate(Term = factor(Term, levels = go_terms)) # This preserves the order you specified
+
+# Create the plot
+ggplot(filtered_enrichment, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(
+    x = "GO Biological Process",
+    y = "-log10(P-value)",
+    title = "nAPCs - Exhausted CD8+ T lymphocytes Ligand-Receptor Pathway Enrichment Analysis"
+  ) +
+  theme_classic() +
+  theme(
+    axis.text.y = element_text(size = 10),
+    plot.title = element_text(hjust = 0.5, size = 12)
+  )
+# Save the plot
+#ggsave("enriched_GO_processes.png", width = 12, height = 8, dpi = 300)
+```
+
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(enrichR)
+
+# Filter for interactions between nAPCs and Exhausted Th1 lymphocytes
+interactions <- significant_means_data %>%
+  filter(`nAPCs|Exhausted Th1 lymphocytes` > 0)
+
+# Extract unique genes involved in these interactions
+genes <- unique(c(interactions$gene_a, interactions$gene_b))
+
+# Perform enrichment analysis
+enriched <- enrichr(genes, databases = c("KEGG_2021_Human", "GO_Biological_Process_2021"))
+
+# Plot top enriched KEGG pathways
+top_kegg <- enriched$KEGG_2021_Human %>%
+  top_n(10, -log10(P.value))
+
+ggplot(top_kegg, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(x = "Pathway", y = "-log10(P-value)", 
+       title = "Top Enriched KEGG Pathways in nAPCs - Exhausted Th1 lymphocytes")
+
+# Plot top enriched GO Biological Processes
+top_go <- enriched$GO_Biological_Process_2021 %>%
+  top_n(10, -log10(P.value))
+
+ggplot(top_go, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "lightgreen") +
+  coord_flip() +
+  labs(x = "Biological Process", y = "-log10(P-value)", 
+       title = "Top Enriched GO Biological Processes in nAPCs - Exhausted Th1 lymphocytes")
+
+# Print top interactions
+top_interactions <- interactions %>%
+  arrange(desc(`nAPCs|Exhausted CD8+ T lymphocytes`)) %>%
+  select(interacting_pair, `nAPCs|Exhausted CD8+ T lymphocytes`) %>%
+  head(10)
+
+print(top_interactions)
+
+```
+
+```{r}
+# Define the GO terms you're interested in
+go_terms <- c(
+"positive regulation of T cell activation (GO:0050870)",
+"positive regulation of T cell proliferation (GO:0042102)",
+"positive regulation of tyrosine phosphorylation of STAT protein (GO:0042531)",
+"negative regulation of apoptotic process (GO:0043066)",
+"positive regulation of production of molecular mediator of immune response (GO:0002702)",
+"positive regulation of tumor necrosis factor production (GO:0032760)",
+"positive regulation of interleukin-2 production (GO:0032743)",
+"negative regulation of interleukin-10 production (GO:0032693)",
+"positive regulation of T-helper 1 type immune response (GO:0002827)",
+"negative regulation of angiogenesis (GO:0016525)",
+"negative regulation of wound healing (GO:0061045)"
+)
+
+# Filter the enrichment results for these terms
+filtered_enrichment <- enriched$GO_Biological_Process_2021 %>%
+  filter(Term %in% go_terms) %>%
+  mutate(Term = factor(Term, levels = go_terms)) # This preserves the order you specified
+
+# Create the plot
+ggplot(filtered_enrichment, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(
+    x = "GO Biological Process",
+    y = "-log10(P-value)",
+    title = "nAPCs - Exhausted Th1 lymphocytes Ligand-Receptor Pathway Enrichment Analysis"
+  ) +
+  theme_classic() +
+  theme(
+    axis.text.y = element_text(size = 10),
+    plot.title = element_text(hjust = 0.5, size = 12)
+  )
+# Save the plot
+#ggsave("enriched_GO_processes.png", width = 12, height = 8, dpi = 300)
+```
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(enrichR)
+
+# Filter for interactions between TANs and Exhausted CD8+ T lymphocytes
+interactions <- significant_means_data %>%
+  filter(`TANs|Exhausted CD8+ T lymphocytes` > 0)
+
+# Extract unique genes involved in these interactions
+genes <- unique(c(interactions$gene_a, interactions$gene_b))
+
+# Perform enrichment analysis
+enriched <- enrichr(genes, databases = c("KEGG_2021_Human", "GO_Biological_Process_2021"))
+
+# Plot top enriched KEGG pathways
+top_kegg <- enriched$KEGG_2021_Human %>%
+  top_n(10, -log10(P.value))
+
+ggplot(top_kegg, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(x = "Pathway", y = "-log10(P-value)", 
+       title = "Top Enriched KEGG Pathways in TANs - Exhausted CD8+ T lymphocytes Interactions")
+
+# Plot top enriched GO Biological Processes
+top_go <- enriched$GO_Biological_Process_2021 %>%
+  top_n(10, -log10(P.value))
+
+ggplot(top_go, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "lightgreen") +
+  coord_flip() +
+  labs(x = "Biological Process", y = "-log10(P-value)", 
+       title = "Top Enriched GO Biological Processes in TANs - Exhausted CD8+ T lymphocytes Interactions")
+
+# Print top interactions
+top_interactions <- interactions %>%
+  arrange(desc(`TANs|Exhausted CD8+ T lymphocytes`)) %>%
+  select(interacting_pair, `TANs|Exhausted CD8+ T lymphocytes`) %>%
+  head(10)
+
+print(top_interactions)
+
+```
+
+```{r}
+TANvsCD8 <- enriched$GO_Biological_Process_2021
+TANvsCD8
+```
+
+
+
+```{r}
+# Define the GO terms you're interested in
+go_terms <- c(
+  "negative regulation of cytokine production involved in immune response (GO:0002719)",
+"negative regulation of tumor necrosis factor superfamily cytokine production (GO:1903556)",
+"positive regulation of epithelial cell proliferation (GO:0050679)",
+"positive regulation of endothelial cell proliferation (GO:0001938)",
+"positive regulation of epithelial to mesenchymal transition (GO:0010718)",
+"positive regulation of vascular endothelial growth factor production (GO:0010575)",
+"positive regulation of angiogenesis (GO:0045766)"
+
+)
+
+# Filter the enrichment results for these terms
+filtered_enrichment <- enriched$GO_Biological_Process_2021 %>%
+  filter(Term %in% go_terms) %>%
+  mutate(Term = factor(Term, levels = go_terms)) # This preserves the order you specified
+
+# Create the plot
+ggplot(filtered_enrichment, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(
+    x = "GO Biological Process",
+    y = "-log10(P-value)",
+    title = "TANs - Exhausted CD8+ T lymphocytes Ligand-Receptor Pathway Enrichment Analysis"
+  ) +
+  theme_classic() +
+  theme(
+    axis.text.y = element_text(size = 10),
+    plot.title = element_text(hjust = 0.5, size = 12)
+  )
+# Save the plot
+#ggsave("enriched_GO_processes.png", width = 12, height = 8, dpi = 300)
+```
+
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(enrichR)
+
+# Filter for interactions between nAPCs and Exhausted Th1 lymphocytes
+interactions <- significant_means_data %>%
+  filter(`nAPCs|Exhausted Th1 lymphocytes` > 0)
+
+# Extract unique genes involved in these interactions
+genes <- unique(c(interactions$gene_a, interactions$gene_b))
+
+# Perform enrichment analysis
+enriched <- enrichr(genes, databases = c("KEGG_2021_Human", "GO_Biological_Process_2021"))
+
+# Plot top enriched KEGG pathways
+top_kegg <- enriched$KEGG_2021_Human %>%
+  top_n(10, -log10(P.value))
+
+ggplot(top_kegg, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(x = "Pathway", y = "-log10(P-value)", 
+       title = "Top Enriched KEGG Pathways in nAPCs - Exhausted Th1 lymphocytes")
+
+# Plot top enriched GO Biological Processes
+top_go <- enriched$GO_Biological_Process_2021 %>%
+  top_n(10, -log10(P.value))
+
+ggplot(top_go, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "lightgreen") +
+  coord_flip() +
+  labs(x = "Biological Process", y = "-log10(P-value)", 
+       title = "Top Enriched GO Biological Processes in nAPCs - Exhausted Th1 lymphocytes")
+
+# Print top interactions
+top_interactions <- interactions %>%
+  arrange(desc(`nAPCs|Exhausted Th1 lymphocytes`)) %>%
+  select(interacting_pair, `nAPCs|Exhausted Th1 lymphocytes`) %>%
+  head(10)
+
+print(top_interactions)
+
+```
+
+```{r}
+TANvsCD4 <- enriched$GO_Biological_Process_2021
+TANvsCD4
+```
+
+```{r}
+# Define the GO terms you're interested in
+go_terms <- c(
+"negative chemotaxis (GO:0050919)",
+"negative regulation of cell adhesion (GO:0007162)",
+"negative regulation of cytokine production involved in immune response (GO:0002719)",
+"negative regulation of tumor necrosis factor production (GO:0032720)",
+"positive regulation of smooth muscle cell proliferation (GO:0048661)",
+"positive regulation of interleukin-10 production (GO:0032733)",
+"positive regulation of epithelial cell proliferation (GO:0050679)"
+)
+
+# Filter the enrichment results for these terms
+filtered_enrichment <- enriched$GO_Biological_Process_2021 %>%
+  filter(Term %in% go_terms) %>%
+  mutate(Term = factor(Term, levels = go_terms)) # This preserves the order you specified
+
+# Create the plot
+ggplot(filtered_enrichment, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(
+    x = "GO Biological Process",
+    y = "-log10(P-value)",
+    title = "TANs - Exhausted Th1 lymphocytes Ligand-Receptor Pathway Enrichment Analysis"
+  ) +
+  theme_classic() +
+  theme(
+    axis.text.y = element_text(size = 10),
+    plot.title = element_text(hjust = 0.5, size = 12)
+  )
+# Save the plot
+#ggsave("enriched_GO_processes.png", width = 12, height = 8, dpi = 300)
+```
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(enrichR)
+
+# Filter for interactions between nAPCs and TANs
+interactions <- significant_means_data %>%
+  filter(`nAPCs|TANs` > 0)
+
+# Extract unique genes involved in these interactions
+genes <- unique(c(interactions$gene_a, interactions$gene_b))
+
+# Perform enrichment analysis
+enriched <- enrichr(genes, databases = c("KEGG_2021_Human", "GO_Biological_Process_2021"))
+
+# Plot top enriched KEGG pathways
+top_kegg <- enriched$KEGG_2021_Human %>%
+  top_n(10, -log10(P.value))
+
+ggplot(top_kegg, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(x = "Pathway", y = "-log10(P-value)", 
+       title = "Top Enriched KEGG Pathways in nAPCs - TANs")
+
+# Plot top enriched GO Biological Processes
+top_go <- enriched$GO_Biological_Process_2021 %>%
+  top_n(10, -log10(P.value))
+
+ggplot(top_go, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "lightgreen") +
+  coord_flip() +
+  labs(x = "Biological Process", y = "-log10(P-value)", 
+       title = "Top Enriched GO Biological Processes in nAPCs - TANs")
+
+# Print top interactions
+top_interactions <- interactions %>%
+  arrange(desc(`nAPCs|TANs`)) %>%
+  select(interacting_pair, `nAPCs|TANs`) %>%
+  head(10)
+
+print(top_interactions)
+
+```
+
+```{r}
+nAPCvsTAN <- enriched$GO_Biological_Process_2021
+nAPCvsTAN
+```
+
+```{r}
+# Define the GO terms you're interested in
+go_terms <- c(
+"positive regulation of production of molecular mediator of immune response (GO:0002702)",
+"positive regulation of phagocytosis (GO:0050766)",
+"negative regulation of apoptotic process (GO:0043066)",
+"negative regulation of cell adhesion (GO:0007162)",
+"negative regulation of chemotaxis (GO:0050922)"
+)
+
+# Filter the enrichment results for these terms
+filtered_enrichment <- enriched$GO_Biological_Process_2021 %>%
+  filter(Term %in% go_terms) %>%
+  mutate(Term = factor(Term, levels = go_terms)) # This preserves the order you specified
+
+# Create the plot
+ggplot(filtered_enrichment, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(
+    x = "GO Biological Process",
+    y = "-log10(P-value)",
+    title = "nAPCs - TANs Ligand-Receptor Pathway Enrichment Analysis"
+  ) +
+  theme_classic() +
+  theme(
+    axis.text.y = element_text(size = 10),
+    plot.title = element_text(hjust = 0.5, size = 12)
+  )
+# Save the plot
+#ggsave("enriched_GO_processes.png", width = 12, height = 8, dpi = 300)
+```
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(enrichR)
+
+# Filter for interactions between nAPCs and nAPCs
+interactions <- significant_means_data %>%
+  filter(`nAPCs|nAPCs` > 0)
+
+# Extract unique genes involved in these interactions
+genes <- unique(c(interactions$gene_a, interactions$gene_b))
+
+# Perform enrichment analysis
+enriched <- enrichr(genes, databases = c("KEGG_2021_Human", "GO_Biological_Process_2021"))
+
+# Plot top enriched KEGG pathways
+top_kegg <- enriched$KEGG_2021_Human %>%
+  top_n(10, -log10(P.value))
+
+ggplot(top_kegg, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(x = "Pathway", y = "-log10(P-value)", 
+       title = "Top Enriched KEGG Pathways in nAPCs - nAPCs")
+
+# Plot top enriched GO Biological Processes
+top_go <- enriched$GO_Biological_Process_2021 %>%
+  top_n(10, -log10(P.value))
+
+ggplot(top_go, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "lightgreen") +
+  coord_flip() +
+  labs(x = "Biological Process", y = "-log10(P-value)", 
+       title = "Top Enriched GO Biological Processes in nAPCs - nAPCs")
+
+# Print top interactions
+top_interactions <- interactions %>%
+  arrange(desc(`nAPCs|nAPCs`)) %>%
+  select(interacting_pair, `nAPCs|nAPCs`) %>%
+  head(10)
+
+print(top_interactions)
+
+```
+
+```{r}
+TANvsnAPC <- enriched$GO_Biological_Process_2021
+TANvsnAPC
+```
+
+```{r}
+# Define the GO terms you're interested in
+go_terms <- c(
+"negative regulation of cytokine production involved in immune response (GO:0002719)",
+"negative regulation of cell adhesion (GO:0007162)", 
+"negative regulation of tumor necrosis factor production (GO:0032720)",
+"negative regulation of interleukin-6 production (GO:0032715)",
+"negative regulation of interleukin-1 production (GO:0032692)",
+"negative regulation of extracellular matrix organization (GO:1903054)"
+)
+
+# Filter the enrichment results for these terms
+filtered_enrichment <- enriched$GO_Biological_Process_2021 %>%
+  filter(Term %in% go_terms) %>%
+  mutate(Term = factor(Term, levels = go_terms)) # This preserves the order you specified
+
+# Create the plot
+ggplot(filtered_enrichment, aes(x = reorder(Term, -log10(P.value)), y = -log10(P.value))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(
+    x = "GO Biological Process",
+    y = "-log10(P-value)",
+    title = "TANs - nAPCs Ligand-Receptor Pathway Enrichment Analysis"
+  ) +
+  theme_classic() +
+  theme(
+    axis.text.y = element_text(size = 10),
+    plot.title = element_text(hjust = 0.5, size = 12)
+  )
+# Save the plot
+#ggsave("enriched_GO_processes.png", width = 12, height = 8, dpi = 300)
+```
+

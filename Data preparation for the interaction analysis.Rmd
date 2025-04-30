@@ -1,0 +1,492 @@
+---
+title: "Data preparation for the interaction analysis"
+output: html_notebook
+---
+
+
+```{r}
+library(Seurat)
+library(dplyr)
+library(Matrix)
+library(ggplot2)
+library(ggpattern)
+library(ggpubr)
+library(patchwork)
+library(tidyverse)
+library(metap)
+library(SeuratWrappers)
+setwd("/Users/lopezperezd2/Library/CloudStorage/OneDrive-NationalInstitutesofHealth/Neutrophil RNAseq/Cell-Neu interaction analysis")
+```
+
+# Import the data.combined object that we generated in Mice scRNA-seq from LLC1 tumors.Rmd
+```{r}
+data.combined <- readRDS("/Users/lopezperezd2/Library/CloudStorage/OneDrive-NationalInstitutesofHealth/Neutrophil RNAseq/Deconvolution Neu LLC1/data_combined.rds")
+```
+
+```{r}
+DimPlot(data.combined, label = TRUE, label.size = 2)
+```
+
+# Join the layers
+```{r}
+data.combined <- JoinLayers(data.combined)
+```
+
+# Identify the markers differentially expressed in each cluster
+```{r}
+library(future)
+plan("multisession", workers = 4)
+options(future.globals.maxSize = 2000 * 1024^4) #this line is used to allow the cores/workers to use extra RAM (up to 2GB)
+
+cluster0.markers <- FindMarkers(data.combined, ident.1 = 0, min.pct = 0.25)
+head(cluster0.markers, n = 10)
+
+cluster1.markers <- FindMarkers(data.combined, ident.1 = 1, min.pct = 0.25)
+head(cluster1.markers, n = 10)
+
+cluster2.markers <- FindMarkers(data.combined, ident.1 = 2, min.pct = 0.25)
+head(cluster2.markers, n = 10)
+
+cluster3.markers <- FindMarkers(data.combined, ident.1 = 3, min.pct = 0.25)
+head(cluster3.markers, n = 10)
+
+cluster4.markers <- FindMarkers(data.combined, ident.1 = 4, min.pct = 0.25)
+head(cluster4.markers, n = 10)
+
+cluster5.markers <- FindMarkers(data.combined, ident.1 = 5, min.pct = 0.25)
+head(cluster5.markers, n = 10)
+
+cluster6.markers <- FindMarkers(data.combined, ident.1 = 6, min.pct = 0.25)
+head(cluster6.markers, n = 10)
+
+cluster7.markers <- FindMarkers(data.combined, ident.1 = 7, min.pct = 0.25)
+head(cluster7.markers, n = 10)
+
+cluster8.markers <- FindMarkers(data.combined, ident.1 = 8, min.pct = 0.25)
+head(cluster8.markers, n = 10)
+
+cluster9.markers <- FindMarkers(data.combined, ident.1 = 9, min.pct = 0.25)
+head(cluster9.markers, n = 10)
+
+cluster10.markers <- FindMarkers(data.combined, ident.1 = 10, min.pct = 0.25)
+head(cluster10.markers, n = 10)
+
+cluster11.markers <- FindMarkers(data.combined, ident.1 = 11, min.pct = 0.25)
+head(cluster11.markers, n = 10)
+
+cluster12.markers <- FindMarkers(data.combined, ident.1 = 12, min.pct = 0.25)
+head(cluster12.markers, n = 10)
+
+cluster13.markers <- FindMarkers(data.combined, ident.1 = 13, min.pct = 0.25)
+head(cluster13.markers, n = 10)
+
+cluster14.markers <- FindMarkers(data.combined, ident.1 = 14, min.pct = 0.25)
+head(cluster14.markers, n = 10)
+
+cluster15.markers <- FindMarkers(data.combined, ident.1 = 15, min.pct = 0.25)
+head(cluster15.markers, n = 10)
+
+cluster16.markers <- FindMarkers(data.combined, ident.1 = 16, min.pct = 0.25)
+head(cluster16.markers, n = 10)
+
+cluster17.markers <- FindMarkers(data.combined, ident.1 = 17, min.pct = 0.25)
+head(cluster17.markers, n = 10)
+
+cluster18.markers <- FindMarkers(data.combined, ident.1 = 18, min.pct = 0.25)
+head(cluster18.markers, n = 10)
+
+cluster19.markers <- FindMarkers(data.combined, ident.1 = 19, min.pct = 0.25)
+head(cluster19.markers, n = 10)
+
+cluster20.markers <- FindMarkers(data.combined, ident.1 = 20, min.pct = 0.25)
+head(cluster20.markers, n = 10)
+
+cluster21.markers <- FindMarkers(data.combined, ident.1 = 21, min.pct = 0.25)
+head(cluster21.markers, n = 10)
+
+cluster22.markers <- FindMarkers(data.combined, ident.1 = 22, min.pct = 0.25)
+head(cluster22.markers, n = 10)
+
+cluster23.markers <- FindMarkers(data.combined, ident.1 = 23, min.pct = 0.25)
+head(cluster23.markers, n = 10)
+
+```
+
+## Dendritic cells
+```{r}
+DefaultAssay(data.combined) <- "RNA"
+markers.to.plot <- c("Xcr1", "Itgae", "Btla", "Itgax", "H2-Aa", "H2-Eb1", "Ccr7", "Il12b", "Ccl22", "Siglech", "Ccr9", "Cd300c")
+DotPlot(data.combined, features = markers.to.plot) + RotatedAxis()
+# cDC1: "Xcr1", "Itgae", "Btla"
+# cDC2: "Itgax" and MHC class II molecules
+# mregDCs: "Ccr7", "Il12b", "Ccl22"
+# pDCs: "Siglech", "Ccr9", "Cd300c"
+```
+
+## Lymphocytes
+```{r}
+DefaultAssay(data.combined) <- "RNA"
+markers.to.plot <- c("Nkg7", "Gzma", "Gzmb", "Cd3d", "Il2rb", "Cd4", "Cd8a", "Foxp3", "Ighd", "Cd79b")
+DotPlot(data.combined, features = markers.to.plot) + RotatedAxis()
+# NK: ""Nkg7", "Gzma", "Gzmb""
+# T cells: "Cd3d", "Il2rb", "Cd4", "Cd8a"
+# B cells: "Ighd", "Cd79b"
+
+```
+
+## Monocytes and Macrophages
+```{r}
+DefaultAssay(data.combined) <- "RNA"
+markers.to.plot <- c("Adgre1", "Folr2", "Cd14")
+DotPlot(data.combined, features = markers.to.plot) + RotatedAxis()
+
+FeaturePlot(data.combined, features = c("Adgre1", "Folr2", "Cd14"), min.cutoff = "q9")
+
+#Macrophages: Adgre1, Folr2
+```
+
+## Analysis of macrophage clusters
+```{r}
+macrophages <- subset(data.combined, idents = c("0", "9", "11", "14"))
+
+library(future)
+plan("multisession", workers = 4)
+options(future.globals.maxSize = 2000 * 1024^2) #this line is used to allow the cores/workers to use extra RAM (up to 2GB)
+
+macrophages <- JoinLayers(macrophages)
+
+macrophages0.markers <- FindMarkers(macrophages, ident.1 = 0, min.pct = 0.25)
+head(macrophages0.markers, n = 10)
+
+macrophages9.markers <- FindMarkers(macrophages, ident.1 = 9, min.pct = 0.25)
+head(macrophages9.markers, n = 10)
+
+macrophages11.markers <- FindMarkers(macrophages, ident.1 = 11, min.pct = 0.25)
+head(macrophages11.markers, n = 10)
+
+macrophages14.markers <- FindMarkers(macrophages, ident.1 = 14, min.pct = 0.25)
+head(macrophages14.markers, n = 10)
+```
+
+
+```{r}
+DefaultAssay(macrophages) <- "RNA"
+markers.to.plot <- c("Mki67", "Pclaf", "H2-T23", "H2-Aa", "Cd86", "Stat1", "Mrc1", "Msr1")
+DotPlot(macrophages, features = markers.to.plot) + RotatedAxis() + scale_color_gradient2(low = "blue", mid = "white", high = "red")
+
+FeaturePlot(macrophages, features = c("Mki67", "Pclaf", "H2-T23", "H2-Aa", "Cd86", "Stat1", "Cd163", "Il10"), min.cutoff = "q9") 
+
+# Proliferating Macrophages: Mki67, Pclaf
+# M1 Macrophages: H2-T23, H2-Aa, Cd86, Stat1
+# M2 macrophages: Mrc1 (CD206), Msr1 (CD204)
+```
+
+
+```{r}
+DefaultAssay(data.combined) <- "RNA"
+markers.to.plot <- c("Lyz2", "Fn1", "Cd14")
+DotPlot(data.combined, features = markers.to.plot) + RotatedAxis() 
+
+FeaturePlot(data.combined, features = c("Lyz2", "Fn1", "Cd14"), min.cutoff = "q9")
+```
+
+#Analysis of monocyte clusters
+```{r}
+monocytes <- subset(data.combined, idents = c("1", "2", "3", "4", "5", "8", "10"))
+
+library(future)
+plan("multisession", workers = 4)
+options(future.globals.maxSize = 2000 * 1024^2) #this line is used to allow the cores/workers to use extra RAM (up to 2GB)
+
+monocytes <- JoinLayers(monocytes)
+
+monocytes1.markers <- FindMarkers(monocytes, ident.1 = 1, min.pct = 0.25)
+head(monocytes1.markers, n = 10)
+
+monocytes2.markers <- FindMarkers(monocytes, ident.1 = 2, min.pct = 0.25)
+head(monocytes2.markers, n = 10)
+
+monocytes3.markers <- FindMarkers(monocytes, ident.1 = 3, min.pct = 0.25)
+head(monocytes3.markers, n = 10)
+
+monocytes4.markers <- FindMarkers(monocytes, ident.1 = 4, min.pct = 0.25)
+head(monocytes4.markers, n = 10)
+
+monocytes5.markers <- FindMarkers(monocytes, ident.1 = 5, min.pct = 0.25)
+head(monocytes5.markers, n = 10)
+
+monocytes8.markers <- FindMarkers(monocytes, ident.1 = 8, min.pct = 0.25)
+head(monocytes8.markers, n = 10)
+
+monocytes10.markers <- FindMarkers(monocytes, ident.1 = 10, min.pct = 0.25)
+head(monocytes10.markers, n = 10)
+```
+
+
+```{r}
+DefaultAssay(monocytes) <- "RNA"
+markers.to.plot <- c("Arg1", "Trem2", "Ms4a7", "Spp1", "Cd86", "H2-Aa", "Cd74")
+DotPlot(monocytes, features = markers.to.plot) + RotatedAxis() + scale_color_gradient2(low = "blue", mid = "white", high = "red")
+
+markers.to.plot <- c("Dmkn", "Slpi", "Nt5dc2", "Vcan", "Mmp19", "Sell")
+DotPlot(monocytes, features = markers.to.plot) + RotatedAxis() + scale_color_gradient2(low = "blue", mid = "white", high = "red")
+
+```
+
+## Mast cells
+```{r}
+DefaultAssay(data.combined) <- "RNA"
+markers.to.plot <- c("Kit", "Tpsb2", "Tpsab1")
+DotPlot(data.combined, features = markers.to.plot) + RotatedAxis()
+
+```
+
+## Neutrophils
+```{r}
+DefaultAssay(data.combined) <- "RNA"
+markers.to.plot <- c("Csf3r", "Cxcr2")
+DotPlot(data.combined, features = markers.to.plot) + RotatedAxis()
+
+```
+
+## M-MDSCs
+```{r}
+DefaultAssay(data.combined) <- "RNA"
+markers.to.plot <- c("Cd84", "Cd14")
+DotPlot(data.combined, features = markers.to.plot) + RotatedAxis() + scale_color_gradient2(low = "blue", mid = "white", high = "red")
+
+# CD84 is a marker to identify M-MDSCs (10.1126/sciimmunol.aay6017)
+
+```
+
+
+
+```{r}
+data.combined <- RenameIdents(data.combined, `0` = "M2 Macrophages", `1` = "APC-Immunossuppressive monocytes", `2` = "Immunossuppressive monocytes",
+    `3` = "Interferon stimulated monocytes", `4` = "EMT promoting monocytes", `5` = "EMT promoting monocytes", `6` = "TANs", `7` = "cDC2", `8` = "APC monocytes", `9` = "M1 Macrophages",
+    `10` = "Fresh monocytes", `11` = "Proliferating Macrophages", `12` = "mregDCs", `13` = "nAPCs", `14` = "Proliferating Macrophages", `15` = "T lymphocytes", `16` = "cDC1", `17` = "NK lymphocytes", `18` = "Tregs", `19` = "pDCs", `20` = "Fibroblasts/Pericytes", `21` = "M-MDSCs", `22` = "Mast cells", `23` = "B cells")
+DimPlot(data.combined, label = TRUE, label.size = 2)
+```
+
+
+```{r}
+DefaultAssay(data.combined) <- "RNA"
+markers.to.plot <- c("Cd274", "Ctla4", "Arg1", "Tgfb1", "Tnf", "Cd86", "H2-Aa", "H2-T23", "Cd74")
+DotPlot(data.combined, features = markers.to.plot) + RotatedAxis() + scale_color_gradient2(low = "blue", mid = "white", high = "red")
+
+```
+
+## Subset the T lymphocytes cluster
+```{r}
+data.combined <- FindSubCluster(data.combined, "T lymphocytes", "integrated_snn", subcluster.name = "T.lymphocytes.subpopulations",  resolution = 0.7, algorithm = 1)
+T_lymphocytes <- subset(data.combined, idents = "T lymphocytes") 
+DimPlot(T_lymphocytes, reduction = "umap", group.by = "T.lymphocytes.subpopulations", label = FALSE, label.size = 2)
+```
+
+```{r}
+library(future)
+plan("multisession", workers = 4)
+options(future.globals.maxSize = 2000 * 1024^2) #this line is used to allow the cores/workers to use extra RAM (up to 2GB)
+
+T_lymphocytes <- JoinLayers(T_lymphocytes)
+
+T_lymphocytes0.markers <- FindMarkers(T_lymphocytes, ident.1 = "T lymphocytes_0", group.by = "T.lymphocytes.subpopulations", min.pct = 0.25)
+head(T_lymphocytes0.markers, n = 10)
+
+T_lymphocytes1.markers <- FindMarkers(T_lymphocytes, ident.1 = "T lymphocytes_1", group.by = "T.lymphocytes.subpopulations", min.pct = 0.25)
+head(T_lymphocytes1.markers, n = 10)
+
+T_lymphocytes2.markers <- FindMarkers(T_lymphocytes, ident.1 = "T lymphocytes_2", group.by = "T.lymphocytes.subpopulations", min.pct = 0.25)
+head(T_lymphocytes2.markers, n = 10)
+
+T_lymphocytes3.markers <- FindMarkers(T_lymphocytes, ident.1 = "T lymphocytes_3", group.by = "T.lymphocytes.subpopulations", min.pct = 0.25)
+head(T_lymphocytes3.markers, n = 10)
+
+T_lymphocytes4.markers <- FindMarkers(T_lymphocytes, ident.1 = "T lymphocytes_4", group.by = "T.lymphocytes.subpopulations", min.pct = 0.25)
+head(T_lymphocytes4.markers, n = 10)
+
+T_lymphocytes5.markers <- FindMarkers(T_lymphocytes, ident.1 = "T lymphocytes_5", group.by = "T.lymphocytes.subpopulations", min.pct = 0.25)
+head(T_lymphocytes5.markers, n = 10)
+```
+
+
+```{r}
+DefaultAssay(T_lymphocytes) <- "RNA"
+markers.to.plot <- c("Cd4", "Cd28", "Slamf6", "Ifng", "Tnf", "Il9", "Cd8a", "Lag3", "Pdcd1", "Havcr2", "Cd69", "Il2ra", "Gata3", "Ccr7", "Sell", "Tcrg-C1")
+DotPlot(T_lymphocytes, features = markers.to.plot, group.by = "T.lymphocytes.subpopulations") + RotatedAxis() + scale_color_gradient2(low = "blue", mid = "white", high = "red")
+
+#Recently activated Th cells: Cd4, Cd28, Slamf6
+# gd lymphocytes: Tcrg-C1
+# Exhausted T cells: Lag3, Pdcd1 (PD1), Havcr2 (TIM-3)
+# Activated T cells: Cd69, Il2ra (CD25)
+# Th1: Ifng
+# Th2: Gata3
+# Naive CD8+ T lymphocytes: Ccr7 and Sell (CD45)
+```
+
+
+```{r}
+Idents(T_lymphocytes) <- T_lymphocytes@meta.data[["T.lymphocytes.subpopulations"]]
+T_lymphocytes <- RenameIdents(T_lymphocytes, `T lymphocytes_0` = "NK lymphocytes 2", `T lymphocytes_1` = "Th2 lymphocytes", `T lymphocytes_2` = "gd T lymphocytes",
+    `T lymphocytes_3` = "Exhausted CD8+ T lymphocytes", `T lymphocytes_4` = "Exhausted Th1 lymphocytes", `T lymphocytes_5` = "Naive CD8+ T lymphocytes")
+
+
+```
+
+```{r}
+DimPlot(T_lymphocytes, label = TRUE, label.size = 2)
+```
+
+
+### Lets include this data in the original object
+```{r}
+Idents(data.combined) <- data.combined@meta.data[["T.lymphocytes.subpopulations"]]
+data.combined <- RenameIdents(data.combined, `T lymphocytes_0` = "NK lymphocytes 2", `T lymphocytes_1` = "Th2 lymphocytes", `T lymphocytes_2` = "gd T lymphocytes",
+    `T lymphocytes_3` = "Exhausted CD8+ T lymphocytes", `T lymphocytes_4` = "Exhausted Th1 lymphocytes", `T lymphocytes_5` = "Naive CD8+ T lymphocytes")
+```
+
+
+
+## Analyze NK lymphocytes clusters
+```{r}
+data.combined <- JoinLayers(data.combined)
+NKsub.de.markers <- FindMarkers(data.combined, ident.1 = "NK lymphocytes", ident.2 = "NK lymphocytes 2")
+head(NKsub.de.markers, n = 20)
+```
+
+```{r}
+data.combined <- RenameIdents(data.combined, `NK lymphocytes 2` = "NKT lymphocytes")
+```
+
+```{r}
+DimPlot(data.combined, label = TRUE, label.size = 2)
+```
+
+# Remove the Fibroblasts/Pericytes. Since in the original paper the authors performed a CD45 sorting these Fibroblasts/Pericytes are sorting errors
+```{r}
+data.combined <- subset(data.combined, idents = c("NKT lymphocytes", "Th2 lymphocytes", "gd T lymphocytes", "Exhausted CD8+ T lymphocytes", "Exhausted Th1 lymphocytes", "Naive CD8+ T lymphocytes", "Immunossuppressive monocytes", "APC-Immunossuppressive monocytes", "M2 Macrophages", "EMT promoting monocytes", "Interferon stimulated monocytes", "cDC2", "Tregs", "Fresh monocytes", "TANs", "Proliferating Macrophages", "APC monocytes", "mregDCs", "M1 Macrophages", "nAPCs", "cDC1", "NK lymphocytes", "pDCs", "B cells", "Mast cells", "M-MDSCs"))
+```
+
+```{r}
+DimPlot(data.combined, label = TRUE, label.size = 2)
+```
+
+# Now we will export the data to perform the cell-cell interaction analysis in python
+
+IMPORTANT: We have to generate 3 types of files for CellPhoneDB: counts file, meta file, and DEGs file. Regarding the counts file we have a problem because data.combined is an integrated Seurat object (from 2 datasets) and Seurat does not compute any integrated version of the count matrix, only the normalized data matrix (which has normalized data and can violate the statistical asumptions of CellPhoneDB). Therefore, we are going to load both datasets and combine the count matrices.
+
+## Counts file
+```{r}
+setwd("/Users/lopezperezd2/Library/CloudStorage/OneDrive-NationalInstitutesofHealth/Neutrophil RNAseq/Cell-Neu interaction analysis")
+
+# Load required packages
+library(loomR)
+library(dplyr)
+library(stringr)
+library(Matrix)
+
+scRNA_data_RAW <- read_csv("GSE169688_LLC1.1.5Days.ExpressionMatrix.csv")
+gene_names <-  scRNA_data_RAW$...1
+
+scRNA_data_RAW1 <- read_csv("GSE169688_LLC1.6Days.ExpressionMatrix.csv")
+gene_names1 <-  scRNA_data_RAW1$...1
+
+gene_names <- as.data.frame(gene_names)
+scRNA_data_RAW$...1 <- NULL
+rownames(scRNA_data_RAW) <- gene_names$gene_names
+
+gene_names1 <- as.data.frame(gene_names1)
+scRNA_data_RAW1$...1 <- NULL
+rownames(scRNA_data_RAW1) <- gene_names1$gene_names1
+
+scRNA_data <- CreateSeuratObject(counts = scRNA_data_RAW, project = "1.5Days", min.cells = 3, min.features = 200)
+scRNA_data[["percent.mt"]] <- PercentageFeatureSet(scRNA_data, pattern = "^mt")
+scRNA_data[["sample.type"]] <- rownames(scRNA_data@meta.data) # This is to create a column in the metadata for the sample type
+scRNA_data@meta.data$sample.type <- sub(".*?_", "", scRNA_data@meta.data$sample.type) # Remove everything before the first underscore
+scRNA_data <- subset(scRNA_data, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 15)
+scRNA_data <- NormalizeData(scRNA_data, normalization.method = "LogNormalize", scale.factor = 10000)
+scRNA_data <- FindVariableFeatures(scRNA_data, selection.method = "vst", nfeatures = 2000)
+
+scRNA_data1 <- CreateSeuratObject(counts = scRNA_data_RAW1, project = "6Days", min.cells = 3, min.features = 200)
+scRNA_data1[["percent.mt"]] <- PercentageFeatureSet(scRNA_data1, pattern = "^mt")
+scRNA_data1[["sample.type"]] <- rownames(scRNA_data1@meta.data) # This is to create a column in the metadata for the sample type
+scRNA_data1@meta.data$sample.type <- sub(".*?_", "", scRNA_data1@meta.data$sample.type) # Remove everything before the first underscore
+scRNA_data1 <- subset(scRNA_data1, subset = nFeature_RNA > 200 & nFeature_RNA < 5000 & percent.mt < 15)
+scRNA_data1 <- NormalizeData(scRNA_data1, normalization.method = "LogNormalize", scale.factor = 10000)
+scRNA_data1 <- FindVariableFeatures(scRNA_data1, selection.method = "vst", nfeatures = 2000)
+
+
+data.list <- c(scRNA_data, scRNA_data1)
+features1 <- SelectIntegrationFeatures(object.list = data.list)
+data.list <- lapply(X = data.list, FUN = function(x) {
+    x <- ScaleData(x, features = features1, verbose = FALSE)
+    x <- RunPCA(x, features = features1, verbose = FALSE)
+})
+
+raw_counts1 <- GetAssayData(object = scRNA_data, assay = "RNA", slot = "counts")
+raw_counts2 <- GetAssayData(object = scRNA_data1, assay = "RNA", slot = "counts")
+
+# Get the genes present in both count matrices
+genes1 <- rownames(raw_counts1)
+genes2 <- rownames(raw_counts2)
+common_genes <- intersect(genes1, genes2)
+
+# Create an ordered vector of common genes
+ordered_genes <- common_genes[order(common_genes)]
+
+# Subset and re-order the count matrices
+raw_counts1 <- raw_counts1[ordered_genes, ]
+raw_counts2 <- raw_counts2[ordered_genes, ]
+
+# Combine the count matrices
+combined_counts <- cbind(raw_counts1, raw_counts2)
+
+# Normalize the count matrix
+combined_counts <- apply(combined_counts, 2, function(x) (x/sum(x))*10000)
+
+```
+
+### Export the combined counts object as an h5 file to python and we will do the conversion of mouse genes to human orthologs there.
+```{r}
+library(anndata)
+adata <- AnnData(X = combined_counts)
+write_h5ad(adata, filename = "/Users/lopezperezd2/Library/CloudStorage/OneDrive-NationalInstitutesofHealth/Neutrophil RNAseq/Cell-Neu interaction analysis/mouse_normalised_log_counts.h5ad")
+```
+
+
+## Meta file
+```{r}
+meta_data <- data.frame(Cell = colnames(data.combined),
+                        cell_type = data.combined@active.ident)
+
+write.table(meta_data, file = "/Users/lopezperezd2/Library/CloudStorage/OneDrive-NationalInstitutesofHealth/Neutrophil RNAseq/Cell-Neu interaction analysis/meta_data.tsv", sep = "\t", row.names = FALSE, quote = FALSE)
+
+```
+
+## DEGs file
+```{r}
+
+folder_path <- "/Users/lopezperezd2/Library/CloudStorage/OneDrive-NationalInstitutesofHealth/Neutrophil RNAseq/Cell-Neu interaction analysis"
+
+# Perform DEG analysis
+data.combined <- FindAllMarkers(data.combined, only.pos = TRUE, min.pct = 0.25, logfc.threshold = 0.25)
+
+# Extract the DEGs from the Seurat object
+degs <- data.combined@misc$DEGs
+
+# Create the DEGs file
+degs_file <- degs %>%
+  group_by(cluster) %>%
+  summarise(genes = str_c(gene, collapse = "\n")) %>%
+  mutate(cluster = paste0("cluster", cluster)) %>%
+  select(cluster, genes)
+
+# Construct the file path for the DEGs file
+degs_file_path <- file.path(folder_path, "degs.txt")
+
+# Write the DEGs data frame to a file
+write.table(degs_file, file = degs_file_path, quote = FALSE, row.names = FALSE, sep = "\t", col.names = FALSE)
+
+```
+
+
