@@ -1,0 +1,810 @@
+---
+title: "CODEX_Neighborhood_Analysis"
+output: html_notebook
+---
+
+-------------------------------------
+# Data preparation
+-------------------------------------
+
+```{r}
+library(Seurat)
+library(ggplot2)
+seurat_combined <- readRDS("/gpfs/gsfs12/users/lopezperezd2/CODEX_data/All_cell_types_CODEX.rds")
+
+# Set the cell_subtype column as the active identities
+seurat_combined <- SetIdent(seurat_combined, value = "cell_subtype")
+
+# Verify the change
+unique(Idents(seurat_combined))
+
+# Compute cell centers from bounding box info 
+seurat_combined$center_x <- (seurat_combined$XMin + seurat_combined$XMax) / 2
+seurat_combined$center_y <- (seurat_combined$YMin + seurat_combined$YMax) / 2
+
+seurat_combined$imagerow <- seurat_combined$center_y
+seurat_combined$imagecol <- seurat_combined$center_x
+
+```
+
+# For each individual cell we will define its neighborhood both by KNN and radius. For the KNN since different authors select k values between 5 and 10 we decide to select 7.
+```{r}
+# Load required libraries
+library(dplyr)
+library(FNN)       # for KNN
+library(dbscan)    # for fixed-radius neighborhoods
+library(pbapply)   # for parallelized lapply with progress bar
+library(parallel)  
+library(vegan)     # for diversity indices
+
+
+# Define neighborhood parameters
+K <- 7          # Number of nearest neighbors for KNN
+radius <- 50    # Fixed-radius (adjust based on your spatial scale)
+
+# Your pre-defined function to compute neighborhood statistics
+compute_neighborhood_stats <- function(neighborhood) {
+  # Extract cell subtype information for cells in the neighborhood
+  cell_types <- seurat_combined@meta.data[neighborhood, "cell_subtype"]
+  counts <- table(cell_types)
+  proportions <- counts / sum(counts)
+  
+  # Calculate diversity metrics
+  shannon <- diversity(proportions, index = "shannon")
+  simpson <- diversity(proportions, index = "simpson")
+  
+  list(
+    counts = counts,
+    proportions = proportions,
+    shannon = shannon,
+    simpson = simpson
+  )
+}
+
+# Create a list to store neighborhood analysis results for each sample
+neighborhood_results <- list()
+
+# Get unique sample names from the metadata
+unique_samples <- unique(seurat_combined@meta.data$sample_name)
+
+# Loop through each sample
+for (sample in unique_samples) {
+  cat("Processing sample:", sample, "\n")
+  
+  # Subset the Seurat object for the given sample
+  sample_obj <- subset(seurat_combined, subset = sample_name == sample)
+  
+  # Extract cell centroids from the sample (using pre-computed center_x and center_y)
+  centroids <- as.matrix(sample_obj@meta.data[, c("center_x", "center_y")])
+  cell_names <- rownames(sample_obj@meta.data)
+  
+  ### A. KNN Neighborhoods
+  knn_results <- get.knn(centroids, k = K)
+  neighbor_indices <- knn_results$nn.index
+  
+  # Create a list of neighborhoods for KNN
+  neighborhoods_knn <- lapply(1:nrow(neighbor_indices), function(i) {
+    cell_names[neighbor_indices[i, ]]
+  })
+  
+  ### B. Fixed-Radius Neighborhoods
+  fixed_neighbors <- frNN(centroids, eps = radius)
+  neighborhoods_radius <- lapply(fixed_neighbors$id, function(ids) {
+    cell_names[ids]
+  })
+  
+  ### C. Compute Neighborhood Statistics for Each Approach
+  # Use pblapply for progress tracking and parallel processing (using all but one core)
+  num_cores <- 10
+  stats_knn <- pblapply(neighborhoods_knn, compute_neighborhood_stats, cl = num_cores)
+  stats_radius <- pblapply(neighborhoods_radius, compute_neighborhood_stats, cl = num_cores)
+  
+  ### D. Save the results for this sample in the main list
+  neighborhood_results[[sample]] <- list(
+    knn = stats_knn,
+    radius = stats_radius
+  )
+}
+
+```
+
+```{r}
+# Save the results 
+saveRDS(neighborhood_results, file = "/gpfs/gsfs12/users/lopezperezd2/CODEX_data/neighborhood_results.rds")
+```
+
+# Create an object with to aggregate the KNN data
+```{r}
+cell_types <- unique(seurat_combined@meta.data[["cell_subtype"]])
+
+agg_list <- list()
+
+for (sample in names(neighborhood_results)) {
+  stats_list <- neighborhood_results[[sample]]$knn  # Using KNN-based results
+  for (i in seq_along(stats_list)) {
+    nbhd_entry <- stats_list[[i]]
+    stats <- nbhd_entry$stats
+    # Extract proportions for each cell type (0 if missing)
+    prop_vec <- sapply(cell_types, function(ct) {
+      if (ct %in% names(stats$proportions)) {
+        as.numeric(stats$proportions[ct])
+      } else {
+        0
+      }
+    })
+    
+    # Capture diversity metrics
+    shannon <- stats$shannon
+    simpson <- stats$simpson
+    
+    # Get the average spatial coordinates from the neighborhood entry
+    avg_center_x <- nbhd_entry$avg_center_x
+    avg_center_y <- nbhd_entry$avg_center_y
+    
+    # Create a row for this neighborhood
+    df_row <- data.frame(
+      sample_name = sample,
+      neighborhood = i,
+      t(prop_vec),  # Proportions for each cell type
+      shannon = shannon,
+      simpson = simpson,
+      center_x = avg_center_x,
+      center_y = avg_center_y,
+      stringsAsFactors = FALSE
+    )
+    agg_list[[length(agg_list) + 1]] <- df_row
+  }
+}
+
+agg_df <- do.call(rbind, agg_list)
+agg_df$condition <- ifelse(grepl("tm1c", agg_df$sample_name), "tm1c", "mrp8")
+colnames(agg_df)[3:(2+length(cell_types))] <- paste0("prop_", cell_types)
+rownames(agg_df) <- paste0(agg_df$sample_name, "_nbhd", agg_df$neighborhood)
+
+# Inspect aggregated data
+head(agg_df)
+str(agg_df)
+
+```
+
+```{r}
+saveRDS(agg_df, file = "/gpfs/gsfs12/users/lopezperezd2/CODEX_data/agg_df.rds")
+```
+
+
+-------------------------------------
+# Subsampling of the dataset and neighborhood clustering + annotate
+-------------------------------------
+
+At this point for each individual cell we have its neighborhood, which is composed of its 7 closest cells. Thus, since we have almost 2 million cells we have almost 2 million neighborhoods. We tried to cluster all these neighborhoods but even with the large memory partition of the Biowulf cluster was not enough. Therefore,  we decided to subset 300.000 neighborhoods, run the clustering, annotate the neighborhood clusters (niches), and finally use this subset of data as reference to propagate the labels into the whole dataset.
+
+ 
+```{r}
+library(dplyr)
+library(Seurat)
+library(ggplot2)
+library(future)
+library(pbapply)
+library(parallel)
+
+set.seed(42)  # For reproducibility
+
+# Load the aggregated data frame (agg_df)
+agg_df <- readRDS("/gpfs/gsfs12/users/lopezperezd2/CODEX_data/agg_df.rds")
+
+# Proportional Subsampling to 300K Neighborhoods
+target_n <- 300000
+total_neighborhoods <- nrow(agg_df)
+frac_to_sample <- target_n / total_neighborhoods
+cat("Total neighborhoods in agg_df:", total_neighborhoods, "\n")
+cat("Sampling fraction:", frac_to_sample, "\n")
+
+# Sample proportionally by sample_name so that samples with more neighborhoods contribute more
+agg_df_sampled <- agg_df %>%
+  group_by(sample_name) %>%
+  sample_frac(size = frac_to_sample) %>%
+  ungroup()
+cat("Total neighborhoods after subsampling:", nrow(agg_df_sampled), "\n")
+
+# -----------------------------
+# Create and Process the Subsampled Seurat Object (Reference)
+# Create features matrix from sampled data
+sample_feature_cols <- setdiff(colnames(agg_df_sampled), 
+                               c("sample_name", "neighborhood", "condition", "center_x", "center_y", "shannon", "simpson"))
+features_matrix_sampled <- as.matrix(agg_df_sampled[, sample_feature_cols])
+# Transpose: rows become features, columns become neighborhoods
+features_matrix_sampled <- t(features_matrix_sampled)
+colnames(features_matrix_sampled) <- rownames(agg_df_sampled)
+
+# Create the subsampled Seurat object
+neighborhood_seurat_sampled <- CreateSeuratObject(counts = features_matrix_sampled)
+
+# Add metadata (including spatial coordinates)
+meta_sampled <- agg_df_sampled[, c("sample_name", "condition", "center_x", "center_y")]
+rownames(meta_sampled) <- rownames(agg_df_sampled)
+neighborhood_seurat_sampled <- AddMetaData(neighborhood_seurat_sampled, metadata = meta_sampled)
+
+# Set up a sequential future plan for memory efficiency
+plan("sequential")
+options(future.globals.maxSize = 250000 * 1024^2)  # 250 GB
+
+# Normalize, scale, and run PCA on the subsampled object
+neighborhood_seurat_sampled <- NormalizeData(neighborhood_seurat_sampled, normalization.method = "LogNormalize", scale.factor = 1)
+neighborhood_seurat_sampled <- ScaleData(neighborhood_seurat_sampled)
+VariableFeatures(neighborhood_seurat_sampled) <- rownames(neighborhood_seurat_sampled[["RNA"]])
+neighborhood_seurat_sampled <- RunPCA(neighborhood_seurat_sampled, features = VariableFeatures(neighborhood_seurat_sampled), npcs = 24)
+
+```
+
+```{r}
+# Retrieve the standard deviations for each PC
+pca_stdev <- neighborhood_seurat_sampled@reductions$pca@stdev
+
+# Calculate variance explained for each PC
+variance_explained <- (pca_stdev^2) / sum(pca_stdev^2)
+
+# Create a data frame for easy viewing
+variance_df <- data.frame(PC = 1:length(variance_explained),
+                          VarianceExplained = variance_explained)
+
+# Print the variance explained for each PC
+print(variance_df)
+
+# Display an elbow plot
+ElbowPlot(neighborhood_seurat_sampled, ndims = 24)
+
+```
+
+
+```{r}
+# Select the number of PCs to use 
+pc_use <- 24
+
+# Run UMAP
+neighborhood_seurat_sampled <- RunUMAP(neighborhood_seurat_sampled, dims = 1:pc_use)
+
+# Find neighbors and clusters on the subsampled object
+neighborhood_seurat_sampled <- FindNeighbors(neighborhood_seurat_sampled, dims = 1:pc_use, 
+                                             nn.method = "annoy", annoy.metric = "euclidean", 
+                                             k.param = 100, n.trees = 10)
+neighborhood_seurat_sampled <- FindClusters(neighborhood_seurat_sampled, resolution = 0.75) 
+
+
+```
+
+```{r}
+DimPlot(neighborhood_seurat_sampled, reduction = "pca", group.by = "sample_name", label = TRUE, raster = FALSE)
+
+DimPlot(neighborhood_seurat_sampled, reduction = "umap", label = TRUE)
+```
+
+```{r}
+# Create a table of the number of neighborhoods in each merged cluster
+cluster_counts <- table(neighborhood_seurat_sampled@meta.data$seurat_clusters)
+print(cluster_counts)
+
+# Order the clusters so that those with more neighborhoods come first
+ordered_cluster_counts <- sort(cluster_counts, decreasing = TRUE)
+print(ordered_cluster_counts)
+
+# Convert the table to a data frame and order it
+cluster_df <- as.data.frame(cluster_counts)
+colnames(cluster_df) <- c("MergedCluster", "Count")
+cluster_df <- cluster_df[order(cluster_df$Count, decreasing = TRUE), ]
+print(cluster_df)
+```
+
+
+```{r}
+# Convert the cluster labels from the metadata to numeric
+clusters <- as.numeric(as.character(neighborhood_seurat_sampled@meta.data$seurat_clusters))
+
+# Create a table of counts per cluster
+cluster_counts <- table(clusters)
+
+# Define the clusters of interest (0 to 33). Here we are selecting all the clusters that represent at least 0.5% of the total amount of neighborhoods. Clusters 0 to 33 represent ~95% of all neighborhoods
+desired_clusters <- 0:33
+
+# Sum the counts for clusters 0 to 33
+total_neighborhoods <- sum(cluster_counts[as.character(desired_clusters)])
+print(total_neighborhoods)
+```
+
+
+```{r}
+# Extract metadata and ensure cluster labels are characters
+meta_df <- neighborhood_seurat_sampled@meta.data %>%
+  mutate(seurat_clusters = as.character(seurat_clusters))
+
+# Filter for clusters 0 to 33 
+meta_df_filtered <- meta_df %>%
+  filter(as.numeric(seurat_clusters) %in% 0:33)
+
+# Count the number of neighborhoods per cluster and sample
+cluster_sample_counts <- meta_df_filtered %>%
+  group_by(seurat_clusters, sample_name) %>%
+  summarise(count = n(), .groups = "drop")
+
+# Compute total neighborhoods per cluster
+cluster_totals <- meta_df_filtered %>%
+  group_by(seurat_clusters) %>%
+  summarise(total = n(), .groups = "drop")
+
+# Merge counts with totals and calculate the proportion per cluster per sample
+cluster_sample_counts <- cluster_sample_counts %>%
+  left_join(cluster_totals, by = "seurat_clusters") %>%
+  mutate(proportion = count / total)
+
+# Create a stacked bar plot: clusters on the x-axis and proportion by sample as stacked fill
+ggplot(cluster_sample_counts, aes(x = seurat_clusters, y = proportion, fill = sample_name)) +
+  geom_bar(stat = "identity") +
+  labs(title = "Proportion of Neighborhoods per Sample in Clusters 0-33",
+       x = "Cluster", 
+       y = "Proportion",
+       fill = "Sample") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+# Merge the small clusters (that represent individually less than 0.5% of all neighborhoods) into the big cluster that is more similar to them
+```{r}
+# -----------------------------
+# Compute Cluster Centroids
+# -----------------------------
+# Compute average expression for each original cluster using the RNA assay.
+# The resulting matrix has columns corresponding to original cluster labels.
+cluster_avg <- AverageExpression(neighborhood_seurat_sampled, assays = "RNA", slot = "data")$RNA
+
+# Inspect the original column names
+print("Original cluster names from AverageExpression:")
+print(colnames(cluster_avg))
+
+# Clean the column names by removing any non-digit characters so they can be converted to numeric.
+# For example, if they are "0", "1", ... or "g0", "g1", etc.
+clean_names <- gsub("[^0-9]", "", colnames(cluster_avg))
+original_cluster_labels <- as.numeric(clean_names)
+print("Cleaned numeric cluster labels:")
+print(original_cluster_labels)
+
+# -----------------------------
+# Split Clusters into "Large" and "Small"
+# -----------------------------
+# Define large clusters as those with numeric labels 0–33 and small clusters as those ≥ 34.
+large_clusters <- cluster_avg[, original_cluster_labels <= 33, drop = FALSE]
+small_clusters <- cluster_avg[, original_cluster_labels >= 34, drop = FALSE]
+
+# -----------------------------
+# Map Each Small Cluster to the Closest Large Cluster
+# -----------------------------
+small_to_large <- sapply(colnames(small_clusters), function(small_cl) {
+  small_vec <- small_clusters[, small_cl]
+  # Compute Euclidean distances from small_vec to each large cluster centroid.
+  dists <- apply(large_clusters, 2, function(large_vec) sqrt(sum((small_vec - large_vec)^2)))
+  # Get the large cluster label (as a character) with the smallest distance.
+  assigned <- names(which.min(dists))
+  return(assigned)
+})
+cat("Mapping from small clusters to large clusters:\n")
+print(small_to_large)
+
+# -----------------------------
+# Update Cell Metadata with Merged Cluster Labels
+# -----------------------------
+# Extract the original cluster labels from the metadata in "seurat_clusters"
+orig_labels <- as.character(neighborhood_seurat_sampled@meta.data[["seurat_clusters"]])
+
+# Create a new label vector: if a cell's original cluster (as numeric) is >= 34, map it using small_to_large;
+# otherwise, leave it unchanged.
+new_labels <- sapply(orig_labels, function(cl) {
+  cl_num <- as.numeric(cl)
+  if (!is.na(cl_num) && cl_num >= 34) {
+    # Use small_to_large mapping (which is indexed by the small cluster label as a character)
+    return(small_to_large[as.character(cl_num)])
+  } else {
+    return(cl)
+  }
+})
+
+# Ensure the new_labels vector is named by the cell names
+names(new_labels) <- rownames(neighborhood_seurat_sampled@meta.data)
+
+# Add the new merged cluster labels to the metadata as "merged_clusters"
+neighborhood_seurat_sampled@meta.data$merged_clusters <- new_labels
+
+# -----------------------------
+# Examine the Distribution of the Merged Clusters
+# -----------------------------
+merged_cluster_counts <- table(neighborhood_seurat_sampled@meta.data$merged_clusters)
+cat("Distribution of merged clusters:\n")
+print(merged_cluster_counts)
+
+
+```
+
+```{r}
+# Convert merged cluster labels to numeric for proper ordering
+merged_numeric <- as.numeric(as.character(neighborhood_seurat_sampled@meta.data$merged_clusters))
+
+# Create a table with numeric cluster labels
+merged_cluster_counts <- table(merged_numeric)
+
+# Rename the table names to remove any extra formatting
+names(merged_cluster_counts) <- sort(as.numeric(names(merged_cluster_counts)))
+print(merged_cluster_counts)
+
+```
+
+```{r}
+# Convert the 'merged_clusters' column to numeric
+neighborhood_seurat_sampled@meta.data$merged_clusters <- as.numeric(neighborhood_seurat_sampled@meta.data$merged_clusters)
+```
+
+```{r}
+DimPlot(neighborhood_seurat_sampled, reduction = "umap", group.by = "merged_clusters", label = TRUE)
+```
+
+# After this initial distribution of neighborhoods into clusters we will manually inspect the clusters and see if it make sense to merge some of these clusters
+```{r}
+library(fmsb)
+
+# Compute Cluster Averages by Merged Cluster
+cluster_avg_merged <- AverageExpression(neighborhood_seurat_sampled, 
+                                          assays = "RNA", 
+                                          slot = "data", 
+                                          group.by = "merged_clusters")$RNA # Keep in mind that despite we are storing our data in the RNA slot it is not RNA data, is our aggregated data (cell types in the neighborhood)
+
+# Transpose so that rows are clusters and columns are features
+cluster_avg_merged_df <- as.data.frame(t(cluster_avg_merged))
+
+# Subset only the cell type proportion columns (assumed to start with "prop-")
+prop_cols <- grep("^prop-", colnames(cluster_avg_merged_df), value = TRUE)
+cluster_avg_merged_df <- cluster_avg_merged_df[, prop_cols]
+
+# Prepare Data for Radar Chart (fmsb requires 2 extra rows: max and min)
+# Create a row of maximum values (set to 1) and minimum values (set to 0) for each feature
+max_vals <- rep(1, length(prop_cols))
+min_vals <- rep(0, length(prop_cols))
+
+# Combine: first row = max, second row = min, then one row per merged cluster
+radar_data <- rbind(max_vals, min_vals, cluster_avg_merged_df)
+radar_data <- as.data.frame(radar_data)
+colnames(radar_data) <- prop_cols
+rownames(radar_data)[1:2] <- c("max", "min")
+
+# Plot a Single Spider (Radar) Chart with All Merged Clusters Overlaid
+# Determine the number of clusters (exclude the max and min rows)
+nClusters <- nrow(radar_data) - 2
+cluster_names <- rownames(radar_data)[-c(1,2)]
+
+# Assign distinct colors for each merged cluster
+cluster_colors <- rainbow(nClusters, alpha = 0.7)
+cluster_fill   <- rainbow(nClusters, alpha = 0.3)
+
+colnames(radar_data) <- gsub("prop-", "", colnames(radar_data)) # to remove prop- from each column name
+
+# Plot the radar chart.
+radarchart(radar_data,
+           axistype = 1,
+           pcol = cluster_colors,      # Line colors for each cluster polygon
+           pfcol = cluster_fill,       # Fill colors for each polygon
+           plwd = 2,
+           cglcol = "grey", 
+           cglty = 1, 
+           axislabcol = "grey",
+           caxislabels = seq(0, 1, 0.2),
+           vlcex = 0.8,
+           title = "Spider Chart: Average Cell Type Proportions per Merged Cluster")
+
+# Add a legend in the top right corner
+legend("topright", legend = cluster_names, col = cluster_colors, lty = 1, lwd = 2, cex = 0.8, bty = "n")
+
+```
+
+### Since here we have too many clusters we will generate the spider plots separately
+```{r}
+# Compute Cluster Averages by Merged Cluster
+cluster_avg_merged <- AverageExpression(neighborhood_seurat_sampled, 
+                                          assays = "RNA", 
+                                          slot = "data", 
+                                          group.by = "merged_clusters")$RNA
+# Transpose so that rows are clusters and columns are features
+cluster_avg_merged_df <- as.data.frame(t(cluster_avg_merged))
+
+# Identify the proportion columns (features)
+prop_cols <- grep("^prop-", colnames(cluster_avg_merged_df), value = TRUE)
+
+# Subset only the cell type proportion data
+data_matrix <- cluster_avg_merged_df %>% 
+  select(all_of(prop_cols))
+# Set the rownames as the merged cluster labels from the metadata column
+rownames(data_matrix) <- cluster_avg_merged_df$merged_clusters
+
+# (Optional) Print the original cluster names for verification
+print("Original merged cluster labels:")
+print(rownames(data_matrix))
+
+# Define maximum and minimum values (for the radar chart)
+max_vals <- rep(1, length(prop_cols))
+min_vals <- rep(0, length(prop_cols))
+
+# Get the list of merged clusters (as stored in the object)
+cluster_names <- rownames(data_matrix)
+nClusters <- length(cluster_names)
+
+# Create a rainbow color palette (same as used in the combined spider chart)
+cluster_colors <- rainbow(nClusters, alpha = 0.7)
+cluster_fill   <- rainbow(nClusters, alpha = 0.3)
+
+# Loop over each merged cluster and create an individual spider chart
+for (i in seq_along(cluster_names)) {
+  current_cluster <- cluster_names[i]
+  # Adjust the label by subtracting 1 (assuming the current labels are off by one)
+  corrected_label <- as.character(as.numeric(current_cluster) - 1)
+  
+  # Extract the average proportions for the current cluster
+  cluster_vals <- as.numeric(data_matrix[current_cluster, ])
+  
+  # Create a data frame for the radar chart with three rows: max, min, and the cluster's data
+  radar_data <- rbind(max_vals, min_vals, cluster_vals)
+  radar_data <- as.data.frame(radar_data)
+  colnames(radar_data) <- prop_cols
+  rownames(radar_data)[1:2] <- c("max", "min")
+  rownames(radar_data)[3] <- current_cluster
+  
+  # Optionally remove "prop-" from column names for cleaner axis labels
+  colnames(radar_data) <- gsub("prop-", "", colnames(radar_data))
+  
+  # Plot the radar (spider) chart for the current cluster with the corrected label in the title
+  radarchart(radar_data,
+             axistype = 1,
+             pcol = cluster_colors[i],         # Use the pre-selected line color
+             pfcol = cluster_fill[i],          # Use the pre-selected fill color
+             plwd = 2,
+             cglcol = "grey", cglty = 1, 
+             axislabcol = "grey",
+             caxislabels = seq(0, 1, 0.2),
+             vlcex = 0.8,
+             title = paste("Spider Chart for Merged Cluster", corrected_label))
+  
+}
+
+
+```
+
+```{r}
+# We do a hierarchical clustering to identify potential similar clusters
+
+hc <- hclust(dist(t(cluster_avg_merged)), method = "ward.D2")
+
+# Plot the dendrogram to inspect the structure (if running interactively)
+plot(hc, main = "Hierarchical Clustering of Neighborhood Clusters", xlab = "", sub = "")
+```
+
+### With the information from the spider plots and the hierarchical clustering we decide to manually merge the clusters that are similar.
+### IMPORTANTLY, these final clusters of neighborhoods is what we refer as niches in the paper
+```{r}
+# Make sure the active identities are set 
+Idents(neighborhood_seurat_sampled) <- as.character(neighborhood_seurat_sampled@meta.data[["merged_clusters"]])
+
+# Define your mapping vector with new cluster names.
+final_cluster_names <- c(
+  `0` = "Conventional T Reactive", 
+  `1` = "B Reactive", 
+  `2` = "B Reactive", 
+  `3` = "nAPC-B reactive", 
+  `4` = "Breg-like", 
+  `5` = "B Effector", 
+  `6` = "nAPC-B reactive", 
+  `7` = "Conventional T Reactive", 
+  `8` = "Non-Conventional T Reactive", 
+  `9` = "Myeloid Immunostimulatory", 
+  `10` = "B Reactive", 
+  `11` = "Non-Conventional T Reactive", 
+  `12` = "B Reactive", 
+  `13` = "B Reactive", 
+  `14` = "Vascular-Endothelial", 
+  `15` = "Myeloid Immunostimulatory", 
+  `16` = "Myeloid Immunosuppressive", 
+  `17` = "TAN", 
+  `18` = "B Reactive", 
+  `19` = "Conventional T Reactive", 
+  `20` = "CSC", 
+  `21` = "Myeloid Immunosuppressive", 
+  `22` = "Myeloid Immunosuppressive", 
+  `23` = "Myeloid Immunostimulatory", 
+  `24` = "Non-Conventional T Reactive", 
+  `25` = "TAN", 
+  `26` = "Myeloid Immunostimulatory", 
+  `27` = "TAN", 
+  `28` = "Pan-Neutrophilic", 
+  `29` = "Pan-Neutrophilic", 
+  `30` = "DC", 
+  `31` = "Myeloid Immunosuppressive", 
+  `32` = "Vascular-Endothelial", 
+  `33` = "DC"
+)
+
+# Convert to numeric
+neighborhood_seurat_sampled@meta.data$merged_clusters_numeric <- as.numeric(neighborhood_seurat_sampled@meta.data$merged_clusters)
+
+# Apply mapping (ensure missing values are handled)
+neighborhood_seurat_sampled@meta.data$final_cluster_names <- final_cluster_names[as.character(neighborhood_seurat_sampled@meta.data$merged_clusters_numeric)]
+
+# Count unmapped cells
+na_count <- sum(is.na(neighborhood_seurat_sampled@meta.data$final_cluster_names))
+cat("Number of cells with no mapping (will be removed):", na_count, "\n")
+
+# Filter out unmapped cells
+cells_to_keep <- rownames(neighborhood_seurat_sampled@meta.data)[!is.na(neighborhood_seurat_sampled@meta.data$final_cluster_names)]
+neighborhood_seurat_sampled_filtered <- subset(neighborhood_seurat_sampled, cells = cells_to_keep)
+
+# Set new identities
+Idents(neighborhood_seurat_sampled_filtered) <- neighborhood_seurat_sampled_filtered@meta.data$final_cluster_names
+
+# Verify the new labels
+print(table(neighborhood_seurat_sampled_filtered@meta.data$final_cluster_names))
+
+
+```
+
+# UMAP plot of the niches
+```{r}
+# Identify cells that are NOT NA for the 'final_cluster_names' variable
+cells_to_keep <- !is.na(neighborhood_seurat_sampled$final_cluster_names)
+
+# Subset the Seurat object to keep only those cells
+neighborhood_seurat_sampled_filtered <- subset(neighborhood_seurat_sampled, cells = Cells(neighborhood_seurat_sampled)[cells_to_keep])
+
+
+# Our palette 
+tme_focused_palette_14 <- c(
+  "B Effector" = "#ADD8E6",
+  "B Reactive" = "#6495ED",
+  "Breg-like" = "#0000CD",
+  "Myeloid Immunostimulatory" = "#F08080",
+  #"Myeloid Neutral" = "#DC143C",
+  "Myeloid Immunosuppressive" = "#8B0000",
+  "nAPC-B reactive" = "#90EE90",
+  "Pan-Neutrophilic" = "#3CB371",
+  "TAN" = "#006400",
+  "Conventional T Reactive" = "#bf8bff",
+  "CSC" = "#FFD700",
+  "DC" = "#808080",
+  "Non-Conventional T Reactive" = "#000000",
+  "Vascular-Endothelial" = "#D2B48C"
+)
+
+
+# Define the desired order of the cluster names
+desired_order <- c(
+  "B Effector", "B Reactive", "Breg-like",
+  "Myeloid Immunostimulatory", "Myeloid Immunosuppressive",
+  "nAPC-B reactive", "Pan-Neutrophilic", "TAN",
+  "Conventional T Reactive", "CSC", "DC",
+  "Non-Conventional T Reactive", "Vascular-Endothelial"
+)
+
+# Ensure your 'final_cluster_names' in the Seurat object is a factor
+neighborhood_seurat_sampled_filtered$final_cluster_names <- factor(neighborhood_seurat_sampled$final_cluster_names, levels = desired_order)
+
+# Now plot the DimPlot, and the legend should follow the order of the levels
+DimPlot(neighborhood_seurat_sampled_filtered,
+        reduction = "umap",
+        group.by = "final_cluster_names",
+        label = FALSE,
+        raster = FALSE,
+        cols = tme_focused_palette_14,
+        pt.size = 0.1)
+```
+
+# Spider plots of the niches
+```{r}
+# -----------------------------
+# Compute Cluster Averages by Final Cluster Names
+# -----------------------------
+# Use AverageExpression() to compute average expression (aggregated cell type proportions)
+# grouped by "final_cluster_names". 
+cluster_avg_final <- AverageExpression(neighborhood_seurat_sampled_filtered, 
+                                         assays = "RNA", 
+                                         slot = "data", 
+                                         group.by = "final_cluster_names")$RNA
+
+# Transpose so that rows are clusters and columns are features
+cluster_avg_final_df <- as.data.frame(t(cluster_avg_final))
+
+# -----------------------------
+# Subset and Order Data
+# -----------------------------
+# Identify the proportion columns (assumed to start with "prop-")
+prop_cols <- grep("^prop-", colnames(cluster_avg_final_df), value = TRUE)
+
+# Subset to only the cell type proportion data
+data_matrix_final <- cluster_avg_final_df %>% select(all_of(prop_cols))
+
+# Define the desired order of clusters (as used in the DimPlot)
+desired_order <- c(
+  "B Effector", "B Reactive", "Breg-like",
+  "Myeloid Immunostimulatory", "Myeloid Immunosuppressive",
+  "nAPC-B reactive", "Pan-Neutrophilic", "TAN",
+  "Conventional T Reactive", "CSC", "DC",
+  "Non-Conventional T Reactive", "Vascular-Endothelial"
+)
+
+# Subset and order data_matrix_final by desired_order.
+# (Assumes that rownames of data_matrix_final are exactly the final cluster names.)
+data_matrix_final <- data_matrix_final[desired_order, , drop = FALSE]
+
+# -----------------------------
+# Color Palette 
+# -----------------------------
+# tme_focused_palette_14 is defined as:
+tme_focused_palette_14 <- c(
+  "B Effector" = "#ADD8E6",
+  "B Reactive" = "#6495ED",
+  "Breg-like" = "#0000CD",
+  "Myeloid Immunostimulatory" = "#F08080",
+  #"Myeloid Neutral" = "#DC143C",
+  "Myeloid Immunosuppressive" = "#8B0000",
+  "nAPC-B reactive" = "#90EE90",
+  "Pan-Neutrophilic" = "#3CB371",
+  "TAN" = "#006400",
+  "Conventional T Reactive" = "#bf8bff",
+  "CSC" = "#FFD700",
+  "DC" = "#808080",
+  "Non-Conventional T Reactive" = "#000000",
+  "Vascular-Endothelial" = "#D2B48C"
+)
+
+# Extract the colors for the clusters in the desired order
+cluster_colors <- tme_focused_palette_14[desired_order]
+cluster_fill   <- adjustcolor(cluster_colors, alpha.f = 0.3)
+
+# -----------------------------
+# Generate Individual Spider (Radar) Charts for Each Cluster
+# -----------------------------
+# For fmsb's radarchart(), we need to add two rows: one with maximum values (1) and one with minimum (0)
+max_vals <- rep(1, length(prop_cols))
+min_vals <- rep(0, length(prop_cols))
+
+# Loop over each cluster and plot its radar chart
+for (cl in desired_order) {
+  # Extract the average proportions for the current cluster
+  cluster_vals <- as.numeric(data_matrix_final[cl, ])
+  
+  # Create a radar chart data frame: first row = max, second = min, third = cluster data
+  radar_data <- rbind(max_vals, min_vals, cluster_vals)
+  radar_data <- as.data.frame(radar_data)
+  colnames(radar_data) <- prop_cols
+  rownames(radar_data)[1:2] <- c("max", "min")
+  rownames(radar_data)[3] <- cl
+  
+  # Remove "prop-" from column names for cleaner labels
+  colnames(radar_data) <- gsub("prop-", "", colnames(radar_data))
+  
+  # Plot the radar chart for the current cluster
+  radarchart(radar_data,
+             axistype = 1,
+             pcol = cluster_colors[cl],
+             pfcol = cluster_fill[cl],
+             plwd = 2,
+             cglcol = "grey", 
+             cglty = 1, 
+             axislabcol = "grey",
+             caxislabels = seq(0, 1, 0.2),
+             vlcex = 0.8,
+             title = paste("", cl))
+  
+}
+
+```
+
+```{r}
+# Save the subsampled (reference) object
+saveRDS(neighborhood_seurat_sampled, file = "/gpfs/gsfs12/users/lopezperezd2/CODEX_data/neighborhood_seurat_sampled_final.rds")
+```
+
+
+
+
+
