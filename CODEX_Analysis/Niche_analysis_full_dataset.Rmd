@@ -1,0 +1,797 @@
+---
+title: "Niche_analysis_full_dataset"
+output: html_notebook
+---
+
+
+```{r}
+library(Seurat)
+library(ggplot2)
+library(ggpubr)
+library(dplyr)
+library(tidyr)
+neighborhood_seurat <- readRDS("/gpfs/gsfs12/users/lopezperezd2/CODEX_data/full_neighborhood_seurat_with_labels.rds")
+Idents(neighborhood_seurat) <- neighborhood_seurat@meta.data[["predicted.id"]]
+```
+
+
+
+```{r}
+# Define your custom color palette for clusters
+tme_focused_palette_14 <- c(
+  "B Effector" = "#ADD8E6",
+  "B Reactive" = "#6495ED",
+  "Breg-like" = "#0000CD",
+  "Myeloid Immunostimulatory" = "#F08080",
+  "Myeloid Immunosuppressive" = "#8B0000",
+  "nAPC-B reactive" = "#90EE90",
+  "Pan-Neutrophilic" = "#3CB371",
+  "TAN" = "#006400",
+  "Conventional T Reactive" = "#bf8bff",
+  "CSC" = "#FFD700",
+  "DC" = "#808080",
+  "Non-Conventional T Reactive" = "#000000",
+  "Vascular-Endothelial" = "#D2B48C"
+)
+
+# -----------------------------
+# Prepare a Data Frame with Cluster Proportions per Sample
+# -----------------------------
+# The propagated labels (niche information) are stored in the "predicted.id" column.
+# Convert the metadata to a data frame.
+md <- as.data.frame(neighborhood_seurat@meta.data) %>%
+  select(sample_name, predicted.id) %>% 
+  rename(cluster = predicted.id)
+
+# Count the number of neighborhoods per sample and niche
+cluster_counts <- md %>%
+  group_by(sample_name, cluster) %>%
+  summarise(count = n(), .groups = "drop")
+
+# Compute the total number of neighborhoods per sample.
+sample_totals <- md %>%
+  group_by(sample_name) %>%
+  summarise(total = n(), .groups = "drop")
+
+# Merge the counts with the total and calculate the proportion for each niche within each sample.
+cluster_props <- left_join(cluster_counts, sample_totals, by = "sample_name") %>%
+  mutate(proportion = count / total)
+
+# -----------------------------
+# Create a Stacked Bar Plot
+# -----------------------------
+# This plot shows, for each sample, the proportion of each niche
+p <- ggplot(cluster_props, aes(x = sample_name, y = proportion, fill = cluster)) +
+  geom_bar(stat = "identity", position = "stack", color = "black", width = 0.7) +
+  scale_fill_manual(values = tme_focused_palette_14) +
+  labs(title = "",
+       x = "",
+       y = "Proportion of Neighborhoods",
+       fill = "Cluster") +
+  theme_minimal(base_size = 14) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+print(p)
+
+```
+
+# Check the distribution of nAPCs in different niches
+```{r}
+# -------------------------------
+# Subset nAPCs
+# -------------------------------
+
+# Extract RNA "data" matrix
+rna_data <- GetAssayData(neighborhood_seurat, assay = "RNA", layer = "data")
+
+# Identify the "prop-nAPCs" row
+if (!"prop-nAPCs" %in% rownames(rna_data)) {
+  stop("prop-nAPCs not found in RNA data layer. Check your feature names.")
+}
+
+# Get the cells with non-zero "nAPCs" values (these neighborhoods contain nAPCs)
+nAPC_values <- rna_data["prop-nAPCs", ]
+nAPC_cells <- colnames(rna_data)[nAPC_values > 0]
+
+# Subset Seurat object to only those cells with nAPCs
+nAPC_obj <- subset(neighborhood_seurat, cells = nAPC_cells)
+
+# -------------------------------
+# Count how many "nAPCs" per niche per sample
+# -------------------------------
+
+# Get metadata for these cells
+meta_df <- nAPC_obj@meta.data
+
+# Add number of nAPCs per cell from data matrix
+meta_df$nAPC_count <- nAPC_values[rownames(meta_df)]
+
+# Summarize per sample and niche
+cluster_summary <- meta_df %>%
+  group_by(sample_name, predicted.id) %>%
+  summarise(nAPCs = sum(nAPC_count), .groups = "drop")
+
+# Compute proportion of nAPCs in each cluster per sample
+cluster_summary <- cluster_summary %>%
+  group_by(sample_name) %>%
+  mutate(proportion = nAPCs / sum(nAPCs)) %>%
+  ungroup()
+
+# -------------------------------
+# Plot the stacked bar chart
+# -------------------------------
+
+cluster_summary$predicted.id <- factor(cluster_summary$predicted.id, levels = sort(unique(cluster_summary$predicted.id)))
+
+ggplot(cluster_summary, aes(x = sample_name, y = proportion, fill = predicted.id)) +
+  geom_bar(stat = "identity", color = "black", width = 0.7) +
+  labs(
+    title = "Distribution of nAPCs Across Clusters",
+    x = "Sample",
+    y = "Proportion of nAPCs",
+    fill = "Cluster"
+  ) +
+  scale_fill_manual(values = tme_focused_palette_14) +
+  theme_minimal(base_size = 14) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+# Hetmaps to study the corelation between cell types in the whole dataset
+```{r}
+library(pheatmap)
+
+# -----------------------------
+# Reshape to wide format
+# -----------------------------
+cluster_matrix <- cluster_props %>%
+  select(sample_name, cluster, proportion) %>%
+  pivot_wider(names_from = cluster, values_from = proportion, values_fill = 0)
+
+# Prepare matrix for correlation
+cluster_mat <- as.data.frame(cluster_matrix)
+rownames(cluster_mat) <- cluster_mat$sample_name
+cluster_mat <- cluster_mat %>% select(-sample_name)
+
+# -----------------------------
+# Compute correlation matrix
+# -----------------------------
+cor_mat <- cor(cluster_mat, method = "pearson")
+
+# -----------------------------
+# Plot heatmap with rotated labels
+# -----------------------------
+pheatmap(cor_mat,
+         color = colorRampPalette(c("blue", "white", "red"))(100),
+         border_color = NA,
+         cluster_rows = TRUE,
+         cluster_cols = TRUE,
+         main = "Cluster Proportion Correlation Heatmap",
+         fontsize = 12,
+         angle_col = 45)  # Rotate column labels 45 degrees
+
+```
+
+```{r}
+cluster_props <- cluster_props %>%
+  mutate(condition = case_when(
+    sample_name %in% c("mrp8_1", "mrp8_2", "mrp8_3") ~ "mrp8",
+    sample_name %in% c("tm1c_1", "tm1c_2", "tm1c_3") ~ "tm1c",
+    TRUE ~ NA_character_
+  ))
+
+```
+
+
+```{r}
+# Split the data frame by condition
+condition_list <- split(cluster_props, cluster_props$condition)
+
+# Function to create a correlation heatmap for a given condition
+plot_cluster_correlation_heatmap <- function(df, condition_name) {
+  # Reshape to wide format: one row per sample, one column per cluster
+  cluster_matrix <- df %>%
+    select(sample_name, cluster, proportion) %>%
+    pivot_wider(names_from = cluster, values_from = proportion, values_fill = 0)
+
+  # Prepare the matrix
+  cluster_mat <- as.data.frame(cluster_matrix)
+  rownames(cluster_mat) <- cluster_mat$sample_name
+  cluster_mat <- cluster_mat %>% select(-sample_name)
+
+  # Compute the correlation matrix
+  cor_mat <- cor(cluster_mat, method = "pearson")
+
+  # Plot the heatmap
+  pheatmap(cor_mat,
+           color = colorRampPalette(c("blue", "white", "red"))(100),
+           border_color = NA,
+           cluster_rows = TRUE,
+           cluster_cols = TRUE,
+           main = paste("Cluster Correlation Heatmap -", condition_name),
+           fontsize = 12,
+           angle_col = 45)
+}
+
+# Apply function to each condition
+invisible(lapply(names(condition_list), function(cond) {
+  plot_cluster_correlation_heatmap(condition_list[[cond]], cond)
+}))
+
+```
+
+
+
+# Hetmaps to study the corelation between cell types in the nAPC-B reactive niche. This includes the corelation in mrp8 samples, tm1c samples, and corelation difference (mrp8-tm1c)
+```{r}
+library(tidyverse)
+
+# Subset Seurat object 
+cluster_label <- "nAPC-B reactive"
+cluster_obj <- subset(neighborhood_seurat, subset = predicted.id == cluster_label)
+
+# Extract and Normalize Cell Type Proportions 
+prop_matrix <- GetAssayData(cluster_obj, assay = "RNA", layer = "data")
+prop_features <- grep("^prop-", rownames(prop_matrix), value = TRUE)
+clean_cell_types <- gsub("^prop-", "", prop_features)
+prop_matrix_subset <- prop_matrix[prop_features, , drop = FALSE]
+norm_prop_matrix <- apply(prop_matrix_subset, 2, function(x) {
+  tot <- sum(x, na.rm = TRUE)
+  if (tot > 0) x / tot else x
+})
+norm_prop_matrix <- as.matrix(norm_prop_matrix)
+rownames(norm_prop_matrix) <- clean_cell_types
+prop_df <- as.data.frame(t(norm_prop_matrix))
+
+# Add Metadata (Sample & Condition) 
+meta_df <- cluster_obj@meta.data %>%
+  select(sample_name) %>%
+  mutate(condition = case_when(
+    sample_name %in% c("mrp8_1", "mrp8_2", "mrp8_3") ~ "mrp8",
+    sample_name %in% c("tm1c_1", "tm1c_2", "tm1c_3") ~ "tm1c"
+  ))
+
+combined_df <- cbind(meta_df, prop_df)
+
+# Compute Per-Sample Mean Proportions 
+sample_summary <- combined_df %>%
+  group_by(sample_name, condition) %>%
+  summarise(across(all_of(clean_cell_types), mean, na.rm = TRUE), .groups = "drop")
+
+# Keep only cell type columns
+cell_type_data_all <- sample_summary %>%
+  select(all_of(clean_cell_types))
+
+# Compute correlation matrix between cell types (columns)
+cor_matrix_all <- cor(cell_type_data_all, method = "pearson")
+
+# Plot heatmap
+pheatmap(cor_matrix_all,
+         main = "Cell Type Correlation (All Samples, nAPC-B reactive)",
+         angle_col = 45,
+         border_color = "white",
+         color = colorRampPalette(c("blue", "white", "red"))(100))
+
+
+```
+
+```{r}
+# Filter and select cell type columns
+cell_type_data_mrp8 <- sample_summary %>%
+  filter(condition == "mrp8") %>%
+  select(all_of(clean_cell_types))
+
+# Correlation between cell types
+cor_matrix_mrp8 <- cor(cell_type_data_mrp8, method = "pearson")
+
+# Plot
+pheatmap(cor_matrix_mrp8,
+         main = "Cell Type Correlation (mrp8 samples, nAPC-B reactive)",
+         angle_col = 45,
+         border_color = "white",
+         color = colorRampPalette(c("blue", "white", "red"))(100))
+
+```
+
+```{r}
+# Filter and select cell type columns
+cell_type_data_tm1c <- sample_summary %>%
+  filter(condition == "tm1c") %>%
+  select(all_of(clean_cell_types))
+
+# Correlation between cell types
+cor_matrix_tm1c <- cor(cell_type_data_tm1c, method = "pearson")
+
+# Plot
+pheatmap(cor_matrix_tm1c,
+         main = "Cell Type Correlation (tm1c samples, nAPC-B reactive)",
+         angle_col = 45,
+         border_color = "white",
+         color = colorRampPalette(c("blue", "white", "red"))(100))
+
+```
+
+
+```{r}
+# Compute the difference matrix
+cor_diff_matrix <- cor_matrix_mrp8 - cor_matrix_tm1c
+
+# Plot the difference matrix
+pheatmap(cor_diff_matrix,
+         main = "Δ Cell Type Correlation (mrp8 - tm1c)\n(nAPC-B reactive cluster)",
+         color = colorRampPalette(c("darkblue", "white", "darkred"))(100),
+         breaks = seq(-1, 1, length.out = 101),
+         angle_col = 45,
+         border_color = "white",
+         display_numbers = TRUE,
+         number_color = "black")
+
+```
+
+```{r}
+# Get differences in correlation between nAPCs and all other cell types
+npc_diffs <- cor_diff_matrix["nAPCs", ]  
+npc_diffs <- npc_diffs[names(npc_diffs) != "nAPCs"]  # Remove self-correlation
+
+# Create a data frame for plotting
+npc_diff_df <- data.frame(
+  cell_type = names(npc_diffs),
+  diff_corr = as.numeric(npc_diffs)
+)
+
+# Order bars by absolute correlation change 
+npc_diff_df <- npc_diff_df %>%
+  arrange(desc(abs(diff_corr))) %>%
+  mutate(cell_type = factor(cell_type, levels = cell_type))
+
+# Plot
+ggplot(npc_diff_df, aes(x = diff_corr, y = cell_type, fill = diff_corr > 0)) +
+  geom_col(width = 0.7, color = "black") +
+  scale_fill_manual(values = c("TRUE" = "red", "FALSE" = "blue")) +
+  labs(
+    title = "Change in Correlation with nAPCs (mrp8 - tm1c)",
+    x = "Δ Correlation (mrp8 - tm1c)",
+    y = "Cell Type",
+    fill = "Direction"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    legend.position = "none",
+    axis.text.y = element_text(face = "bold")
+  ) +
+  geom_vline(xintercept = 0, linetype = "dashed")
+
+```
+
+
+# Hetmaps to study the corelation between cell types in the Conventional T Reactive and Breg-like niches. This includes the corelation in mrp8 samples, tm1c samples, and corelation difference (mrp8-tm1c)
+```{r}
+# List of clusters to analyze
+clusters_to_analyze <- c("Conventional T Reactive", "Breg-like")
+
+for (cluster_label in clusters_to_analyze) {
+  message("Processing cluster: ", cluster_label)
+  
+  # Subset Seurat object 
+  cluster_obj <- subset(neighborhood_seurat, subset = predicted.id == cluster_label)
+
+  # Extract and Normalize Cell Type Proportions 
+  prop_matrix <- GetAssayData(cluster_obj, assay = "RNA", layer = "data")
+  prop_features <- grep("^prop-", rownames(prop_matrix), value = TRUE)
+  clean_cell_types <- gsub("^prop-", "", prop_features)
+  prop_matrix_subset <- prop_matrix[prop_features, , drop = FALSE]
+  norm_prop_matrix <- apply(prop_matrix_subset, 2, function(x) {
+    tot <- sum(x, na.rm = TRUE)
+    if (tot > 0) x / tot else x
+  })
+  norm_prop_matrix <- as.matrix(norm_prop_matrix)
+  rownames(norm_prop_matrix) <- clean_cell_types
+  prop_df <- as.data.frame(t(norm_prop_matrix))
+
+  # Add Metadata (Sample & Condition) 
+  meta_df <- cluster_obj@meta.data %>%
+    select(sample_name) %>%
+    mutate(condition = case_when(
+      sample_name %in% c("mrp8_1", "mrp8_2", "mrp8_3") ~ "mrp8",
+      sample_name %in% c("tm1c_1", "tm1c_2", "tm1c_3") ~ "tm1c"
+    ))
+
+  combined_df <- cbind(meta_df, prop_df)
+
+  # Compute Per-Sample Mean Proportions 
+  sample_summary <- combined_df %>%
+    group_by(sample_name, condition) %>%
+    summarise(across(all_of(clean_cell_types), mean, na.rm = TRUE), .groups = "drop")
+
+  # Correlation Matrices 
+  cell_type_data_mrp8 <- sample_summary %>%
+    filter(condition == "mrp8") %>%
+    select(all_of(clean_cell_types))
+
+  cell_type_data_tm1c <- sample_summary %>%
+    filter(condition == "tm1c") %>%
+    select(all_of(clean_cell_types))
+
+  cor_matrix_mrp8 <- cor(cell_type_data_mrp8, method = "pearson")
+  cor_matrix_tm1c <- cor(cell_type_data_tm1c, method = "pearson")
+
+  cor_diff_matrix <- cor_matrix_mrp8 - cor_matrix_tm1c
+
+  # Plot Heatmap 
+  pheatmap(cor_diff_matrix,
+           main = paste0("Δ Cell Type Correlation (mrp8 - tm1c)\n(", cluster_label, " cluster)"),
+           color = colorRampPalette(c("darkblue", "white", "darkred"))(100),
+           breaks = seq(-1, 1, length.out = 101),
+           angle_col = 45,
+           border_color = "white",
+           display_numbers = TRUE,
+           number_color = "black")
+
+  # Plot Correlation Changes with nAPCs 
+  if ("nAPCs" %in% rownames(cor_diff_matrix)) {
+    npc_diffs <- cor_diff_matrix["nAPCs", ]
+    npc_diffs <- npc_diffs[names(npc_diffs) != "nAPCs"]
+
+    npc_diff_df <- data.frame(
+      cell_type = names(npc_diffs),
+      diff_corr = as.numeric(npc_diffs)
+    ) %>%
+      arrange(desc(abs(diff_corr))) %>%
+      mutate(cell_type = factor(cell_type, levels = cell_type))
+
+    ggplot(npc_diff_df, aes(x = diff_corr, y = cell_type, fill = diff_corr > 0)) +
+      geom_col(width = 0.7, color = "black") +
+      scale_fill_manual(values = c("TRUE" = "red", "FALSE" = "blue")) +
+      labs(
+        title = paste0("Change in Correlation with nAPCs (mrp8 - tm1c)\n(", cluster_label, " cluster)"),
+        x = "Δ Correlation (mrp8 - tm1c)",
+        y = "Cell Type",
+        fill = "Direction"
+      ) +
+      theme_minimal(base_size = 14) +
+      theme(
+        legend.position = "none",
+        axis.text.y = element_text(face = "bold")
+      ) +
+      geom_vline(xintercept = 0, linetype = "dashed")
+  } else {
+    message("nAPCs not found in correlation matrix for cluster: ", cluster_label)
+  }
+}
+
+```
+
+```{r}
+# List of clusters to analyze for Δ correlation with nAPCs
+clusters_to_analyze <- c("Conventional T Reactive", "Breg-like")
+
+for (cluster_label in clusters_to_analyze) {
+  message("Processing cluster: ", cluster_label)
+  
+  # Subset the Seurat object for the current cluster 
+  cluster_obj <- subset(neighborhood_seurat, subset = predicted.id == cluster_label)
+  
+  # Extract and "Normalize" Cell Type Proportions 
+  # Get the proportion data from the RNA assay "data" layer.
+  prop_matrix <- GetAssayData(cluster_obj, assay = "RNA", layer = "data")
+  # Identify features starting with "prop-"
+  prop_features <- grep("^prop-", rownames(prop_matrix), value = TRUE)
+  # Clean the names by removing the "prop-" prefix.
+  clean_cell_types <- gsub("^prop-", "", prop_features)
+  # Subset to only the proportion rows.
+  prop_matrix_subset <- prop_matrix[prop_features, , drop = FALSE]
+  
+  # For each niche, normalize its vector so it sums to 1.
+  norm_prop_matrix <- apply(prop_matrix_subset, 2, function(x) {
+    tot <- sum(x, na.rm = TRUE)
+    if (tot > 0) x / tot else x
+  })
+  norm_prop_matrix <- as.matrix(norm_prop_matrix)
+  rownames(norm_prop_matrix) <- clean_cell_types
+  
+  # Transpose so that rows are neighborhoods and columns are cell types.
+  prop_df <- as.data.frame(t(norm_prop_matrix))
+  
+  # Combine Proportion Data with Metadata 
+  # Get metadata for these cells (sample name and condition).
+  meta_df <- cluster_obj@meta.data %>%
+    select(sample_name) %>%
+    mutate(condition = case_when(
+      sample_name %in% c("mrp8_1", "mrp8_2", "mrp8_3") ~ "mrp8",
+      sample_name %in% c("tm1c_1", "tm1c_2", "tm1c_3") ~ "tm1c"
+    ))
+  
+  combined_df <- cbind(meta_df, prop_df)
+  
+  # Compute Per-Sample Mean Proportions for Each Cell Type 
+  sample_summary <- combined_df %>%
+    group_by(sample_name, condition) %>%
+    summarise(across(all_of(clean_cell_types), mean, na.rm = TRUE), .groups = "drop")
+  
+  # Compute Correlation Matrices per Condition 
+  # For mrp8:
+  cell_data_mrp8 <- sample_summary %>%
+    filter(condition == "mrp8") %>%
+    select(all_of(clean_cell_types))
+  cor_matrix_mrp8 <- cor(cell_data_mrp8, method = "pearson")
+  
+  # For tm1c:
+  cell_data_tm1c <- sample_summary %>%
+    filter(condition == "tm1c") %>%
+    select(all_of(clean_cell_types))
+  cor_matrix_tm1c <- cor(cell_data_tm1c, method = "pearson")
+  
+  # Compute the difference matrix (mrp8 minus tm1c)
+  cor_diff_matrix <- cor_matrix_mrp8 - cor_matrix_tm1c
+  
+  # Extract Δ Correlation with nAPCs 
+  # Ensure that "nAPCs" is present in the rownames.
+  if (!"nAPCs" %in% rownames(cor_diff_matrix)) {
+    warning("nAPCs not found in the correlation matrix for cluster: ", cluster_label)
+    next
+  }
+  
+  npc_diffs <- cor_diff_matrix["nAPCs", ]
+  # Remove the self-correlation for nAPCs.
+  npc_diffs <- npc_diffs[names(npc_diffs) != "nAPCs"]
+  
+  # Create a data frame for plotting.
+  diff_df <- data.frame(
+    cell_type = names(npc_diffs),
+    diff_corr = as.numeric(npc_diffs)
+  )
+  # Exclude "nAPCs" if inadvertently present.
+  diff_df <- diff_df %>% filter(cell_type != "nAPCs")
+  
+  # Order the data frame by descending absolute difference
+  diff_df <- diff_df %>%
+    arrange(desc(abs(diff_corr))) %>%
+    mutate(cell_type = factor(cell_type, levels = cell_type))
+  
+  # Plot a Horizontal Bar Plot for Δ Correlation 
+  p <- ggplot(diff_df, aes(x = diff_corr, y = cell_type, fill = diff_corr > 0)) +
+    geom_col(width = 0.7, color = "black") +
+    scale_fill_manual(values = c("TRUE" = "red", "FALSE" = "blue")) +
+    labs(title = paste("Δ Correlation with nAPCs (mrp8 - tm1c) in", cluster_label, "cluster"),
+         x = "Δ Correlation (mrp8 - tm1c)",
+         y = "Cell Type",
+         fill = "Direction") +
+    theme_minimal(base_size = 14) +
+    theme(
+    legend.position = "none",
+    axis.text.y = element_text(face = "bold")
+  )
+  
+  print(p)
+}
+
+```
+
+# Niche adjancency network (excluding self-adjacency) in mrp8 and tm1c samples
+```{r}
+
+library(FNN)
+library(igraph)
+library(ggraph)
+
+# Set parameters
+k_val <- 7  # K for nearest neighbors
+
+# Extract metadata
+md <- neighborhood_seurat@meta.data
+
+# Function to compute adjacency matrix per condition
+compute_adjacency_matrix <- function(condition_label) {
+  md_sub <- md %>% filter(condition == condition_label)
+  coords <- md_sub %>% select(center_x, center_y) %>% as.matrix()
+  clusters <- md_sub$predicted.id
+  
+  knn_result <- get.knn(coords, k = k_val)
+  neighbor_indices <- knn_result$nn.index
+  
+  edge_list <- data.frame(
+    source = rep(1:nrow(md_sub), each = k_val),
+    target = as.vector(neighbor_indices)
+  )
+  
+  edge_list <- edge_list %>%
+    mutate(source_cluster = clusters[source],
+           target_cluster = clusters[target]) %>%
+    filter(source != target)
+  
+  adj_counts <- edge_list %>%
+    group_by(source_cluster, target_cluster) %>%
+    summarise(weight = n(), .groups = "drop")
+  
+  clusters_unique <- sort(unique(clusters))
+  adj_matrix <- matrix(0, nrow = length(clusters_unique), ncol = length(clusters_unique),
+                       dimnames = list(clusters_unique, clusters_unique))
+  
+  for (i in 1:nrow(adj_counts)) {
+    src <- as.character(adj_counts$source_cluster[i])
+    tgt <- as.character(adj_counts$target_cluster[i])
+    w <- adj_counts$weight[i]
+    adj_matrix[src, tgt] <- adj_matrix[src, tgt] + w
+    adj_matrix[tgt, src] <- adj_matrix[tgt, src] + w
+  }
+  
+  diag(adj_matrix) <- 0
+  adj_matrix_norm <- adj_matrix / nrow(md_sub)
+  return(adj_matrix_norm)
+}
+
+# Generate adjacency matrices
+adj_mrp8 <- compute_adjacency_matrix("mrp8")
+adj_tm1c <- compute_adjacency_matrix("tm1c")
+
+# Convert matrices to igraph objects
+graph_mrp8 <- graph_from_adjacency_matrix(adj_mrp8, mode = "undirected", weighted = TRUE, diag = FALSE)
+graph_tm1c <- graph_from_adjacency_matrix(adj_tm1c, mode = "undirected", weighted = TRUE, diag = FALSE)
+
+# Set node colors using the palette (matching vertex names)
+V(graph_mrp8)$color <- tme_focused_palette_14[V(graph_mrp8)$name]
+V(graph_tm1c)$color <- tme_focused_palette_14[V(graph_tm1c)$name]
+
+# Function to plot graph with consistent style
+plot_graph <- function(graph_obj, title_text) {
+  ggraph(graph_obj, layout = "fr") +
+    geom_edge_link(aes(width = weight), edge_color = "gray60", show.legend = FALSE) +
+    geom_node_point(aes(fill = name), color = "black", size = 8, stroke = 1.2, shape = 21) +
+    scale_fill_manual(values = tme_focused_palette_14) +
+    scale_edge_width(range = c(0.2, 2)) +
+    scale_color_manual(values = tme_focused_palette_14, name = "Cluster") +
+    ggtitle(title_text) +
+    theme_void(base_size = 14) +
+    theme(legend.position = "right")
+}
+
+# Plot the graphs
+plot_graph(graph_mrp8, "Cluster Adjacency Network (mrp8)")
+plot_graph(graph_tm1c, "Cluster Adjacency Network (tm1c)")
+
+```
+
+# Difference in network adjacency (mrp8-tm1c)
+```{r}
+# Difference Matrix 
+diff_mat <- adj_mrp8 - adj_tm1c
+diag(diff_mat) <- 0
+diff_mat[diff_mat == 0] <- NA
+
+# Graph from Difference Matrix 
+graph_diff <- graph_from_adjacency_matrix(diff_mat, mode = "undirected", weighted = TRUE, diag = FALSE)
+graph_diff <- delete_edges(graph_diff, E(graph_diff)[is.na(weight)])
+
+# Add Attributes 
+E(graph_diff)$weight_abs <- abs(E(graph_diff)$weight)
+E(graph_diff)$direction <- ifelse(E(graph_diff)$weight > 0, "mrp8 stronger", "tm1c stronger")
+E(graph_diff)$width <- 1 + 5 * abs(E(graph_diff)$weight)
+
+# Layout using absolute weights
+layout_fr <- layout_with_fr(graph_diff, weights = E(graph_diff)$weight_abs)
+layout_df <- as.data.frame(layout_fr)
+colnames(layout_df) <- c("x", "y")
+V(graph_diff)$x <- layout_df$x
+V(graph_diff)$y <- layout_df$y
+
+# Plot 
+ggraph(graph_diff, layout = "manual", x = V(graph_diff)$x, y = V(graph_diff)$y) +
+  # Edges: thickness = weight_abs, color = direction
+  geom_edge_link(aes(edge_color = direction, edge_width = weight_abs), alpha = 0.8) +
+  # Nodes
+  geom_node_point(aes(fill = name), shape = 21, size = 8, color = "black", stroke = 1.2) +
+  # Color map for node fill
+  scale_fill_manual(values = tme_focused_palette_14, guide = guide_legend(title = "Cluster")) +
+  # Color map for edge direction with legend
+  scale_edge_color_manual(
+    name = "Direction of Change",
+    values = c("mrp8 stronger" = "lightblue", "tm1c stronger" = "lightpink")
+  ) +
+  # Remove edge width from legend
+  guides(edge_width = "none") +
+  ggtitle("Difference Network (mrp8 - tm1c)") +
+  theme_void() +
+  theme(legend.position = "right")
+
+```
+
+# Self-adjacency analysis
+```{r}
+# Function to compute self-adjacency metrics for a given condition.
+# It returns a data frame with one row per cluster in that condition.
+compute_self_adjacency <- function(condition_label) {
+  md_sub <- md %>% filter(condition == condition_label)
+  coords <- md_sub %>% select(center_x, center_y) %>% as.matrix()
+  clusters <- md_sub$predicted.id  # use the cluster labels
+  knn_result <- get.knn(coords, k = k_val)
+  neighbor_indices <- knn_result$nn.index
+  
+  # Build an edge list as before
+  edge_list <- data.frame(
+    source = rep(1:nrow(md_sub), each = k_val),
+    target = as.vector(neighbor_indices)
+  )
+  edge_list <- edge_list %>%
+    mutate(source_cluster = clusters[source],
+           target_cluster = clusters[target]) %>%
+    filter(source != target)
+  
+  # Compute self-adjacency for each cluster: fraction of outgoing edges that connect to the same cluster.
+  self_adj <- edge_list %>%
+    group_by(source) %>%
+    mutate(is_self = (source_cluster == target_cluster)) %>%
+    group_by(source_cluster) %>%
+    summarise(
+      total_edges = n(),
+      self_edges = sum(is_self),
+      self_adj_prop = self_edges / total_edges,
+      .groups = "drop"
+    )
+  
+  # Add condition column
+  self_adj <- self_adj %>%
+    mutate(condition = condition_label)
+  
+  # Rename cluster column to "cluster" for consistency
+  self_adj <- self_adj %>% rename(cluster = source_cluster)
+  return(self_adj)
+}
+
+# Compute self-adjacency for both conditions and combine
+self_adj_mrp8 <- compute_self_adjacency("mrp8")
+self_adj_tm1c <- compute_self_adjacency("tm1c")
+self_adj_df <- bind_rows(self_adj_mrp8, self_adj_tm1c)
+
+# Create a dot plot:
+ggplot(self_adj_df, aes(x = condition, y = cluster)) +
+  geom_point(aes(size = self_adj_prop, color = self_adj_prop)) +
+  scale_color_gradient2(low = "blue", mid = "white", high = "red", midpoint = 0.15) +
+  labs(title = "Self-Adjacency per Cluster by Condition",
+       x = "Condition",
+       y = "Cluster",
+       size = "Self-Adjacency\nProportion",
+       color = "Self-Adjacency\nProportion") +
+  theme_minimal(base_size = 14)
+
+```
+
+```{r}
+library(forcats)  # for fct_reorder
+
+# Extract relevant columns
+mrp8_vals <- self_adj_mrp8 %>%
+  select(cluster, mrp8_self_adj = self_adj_prop)
+
+tm1c_vals <- self_adj_tm1c %>%
+  select(cluster, tm1c_self_adj = self_adj_prop)
+
+# Join by cluster
+diff_df <- full_join(mrp8_vals, tm1c_vals, by = "cluster") %>%
+  mutate(
+    difference = mrp8_self_adj - tm1c_self_adj,
+    direction = ifelse(difference > 0, "mrp8", "tm1c"),
+    magnitude = abs(difference)
+  )
+
+# Plot
+ggplot(diff_df, aes(x = 1, y = fct_reorder(cluster, magnitude))) +
+  geom_point(aes(size = magnitude, fill = direction), shape = 21, color = "black") +
+  scale_fill_manual(values = c("mrp8" = "lightblue", "tm1c" = "lightpink")) +
+  scale_size(range = c(2, 10)) +
+  labs(
+    x = NULL, y = NULL,
+    fill = "Change toward",
+    size = "Δ Self-Adjacency"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_blank(),
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor = element_blank(),
+    legend.position = "right"
+  )
+
+```
+
+
+
