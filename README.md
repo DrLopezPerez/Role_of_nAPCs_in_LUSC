@@ -15,6 +15,12 @@
 - CellPhoneDB
 - Ligand-Receptor Pathway enrichment analysis
 
+**CODEX analysis**
+- Data processing and cell annotation
+- Neighborhood clustering and annotation
+- Niche label transfering
+- Niche analysis in the full dataset
+
 **Other analyses**
 - Analysis of p53-binding motifs in the promoter of CD48 in humans.
 - CD48 vs overall survival in the LUSC-TCGA cohort
